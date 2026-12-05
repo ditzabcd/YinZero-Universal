@@ -210,7 +210,7 @@ jobs:
           SHA256_VAL=$(sha256sum "$ZIP_FILE" | awk '{print $1}')
           echo "zip_file=${ZIP_FILE}" >> "$GITHUB_OUTPUT"
           echo "sha256=${SHA256_VAL}" >> "$GITHUB_OUTPUT"
-          sha256sum -c dist/*.sha256
+          (cd dist && sha256sum -c *.sha256)
 
       - name: Commit Auto-Version & Push Git Tag
         run: |
