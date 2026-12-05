@@ -9,8 +9,8 @@
 extern "C" {
 #endif
 
-#define YZ_VERSION_STR   "v8.0.0"
-#define YZ_VERSION_CODE  80
+#define YZ_VERSION_STR   "v8.0.1"
+#define YZ_VERSION_CODE  81
 
 #define YZ_DATA_DIR      "/data/adb/yinzero"
 #define YZ_CONF_PATH     "/data/adb/yinzero/yinzero.conf"
