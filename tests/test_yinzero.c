@@ -98,8 +98,8 @@ static void test_aggressive_elf_stubbing_and_lifecycle(void) {
     char root_dir[] = "/tmp/yz_root_XXXXXX";
     assert(mkdtemp(root_dir) != NULL);
 
-    char p1[YZ_MAX_PATH + 64];
-    char p2[YZ_MAX_PATH + 128];
+    char p1[YZ_MAX_PATH + 128];
+    char p2[YZ_MAX_PATH + 256];
     char moddir[YZ_MAX_PATH + 64];
     char datadir[YZ_MAX_PATH + 64];
 

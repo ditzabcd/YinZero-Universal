@@ -100,7 +100,7 @@ static void disable_kernel_wakeup_sources(const yz_device_info_t *dev,
         }
 
         if (cfg->aggressive_mode || total_ms >= (long long)cfg->wakelock_threshold_ms) {
-            char wake_ctrl[160];
+            char wake_ctrl[320];
             (void)snprintf(wake_ctrl, sizeof(wake_ctrl), "/sys/class/wakeup/%s/device/power/wakeup", ent->d_name);
             if (yz_sysfs_write_str(dev->sys_root, wake_ctrl, "disabled")) {
                 if (stats != NULL) {
