@@ -1,0 +1,6 @@
+id=yinzero
+name=YinZero Universal
+version=v8.0.0
+versionCode=80
+author=ditzx
+description=Universal native C11 logger & wakelock optimizer compatible with KernelSU/APatch metamodules and Magisk, preserving critical crash, security, thermal, and audit diagnostics.

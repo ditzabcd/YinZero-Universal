@@ -1,0 +1,22 @@
+# YinZero Universal safe baseline properties (never disables logd, tombstoned, or audit)
+persist.logd.size.debug=64K
+persist.logd.size.verbose=64K
+persist.traced.enable=0
+persist.traced_perf.enable=0
+debug.hwui.level=0
+debug.egl.profiler=0
+debug.hwc.otf=0
+debug.hwc_dump_en=0
+debug.sf.dump=0
+debug.sf.ddms=0
+debug.mdpcomp.logs=0
+debug.sensors.diag_buffer_log=false
+persist.wpa_supplicant.debug=0
+vendor.bluetooth.startbtlogger=false
+persist.vendor.service.bdroid.snooplog=0
+persist.vendor.service.bdroid.soclog=0
+persist.camera.debug.logfile=0
+persist.camera.iface.logs=0
+persist.camera.isp.debug=0
+persist.camera.mct.debug=0
+persist.camera.sensor.debug=0
