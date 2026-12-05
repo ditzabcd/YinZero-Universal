@@ -1,21 +1,22 @@
 name: YinZero Universal CI/CD
 
 on:
-  push:
-    branches:
-      - main
-      - master
   workflow_dispatch:
     inputs:
       bump_type:
-        description: 'Version bump type (patch, minor, major)'
-        required: false
+        description: 'Version bump (patch, minor, major)'
+        required: true
         default: 'patch'
         type: choice
         options:
           - patch
           - minor
           - major
+      release_notes:
+        description: 'Release notes (kosongkan untuk memakai git log)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -26,66 +27,23 @@ concurrency:
 
 env:
   TELEGRAM_CHANNEL: "@ditzkrx6886"
-  TELEGRAM_CHANNEL_URL: "https://t.me/ditzkrx6886"
 
 jobs:
-  build-release-notify:
-    name: Build, Auto-Version, Release & Telegram Notifier
-    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+  build-and-release:
+    name: Build & Release
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository with full history
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: true
 
-      - name: Notify Telegram (@ditzkrx6886) - Build Started
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-        run: |
-          python3 - << 'PY'
-          import html, json, os, urllib.request
-
-          token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-          if not token:
-              print("TELEGRAM_BOT_TOKEN secret is not set; skipping start notification.")
-              raise SystemExit(0)
-
-          channel = os.environ.get("TELEGRAM_CHANNEL", "@ditzkrx6886")
-          repo = html.escape(os.environ.get("GITHUB_REPOSITORY", ""))
-          sha = html.escape(os.environ.get("GITHUB_SHA", "")[:7])
-          ref = html.escape(os.environ.get("GITHUB_REF_NAME", ""))
-          actor = html.escape(os.environ.get("GITHUB_ACTOR", ""))
-          event_name = html.escape(os.environ.get("GITHUB_EVENT_NAME", ""))
-          run_id = os.environ.get("GITHUB_RUN_ID", "")
-          server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
-          run_url = f"{server}/{repo}/actions/runs/{run_id}"
-
-          text = (
-              f"<b>⚙️ YinZero Universal — Build Dimulai / Build Started</b>\n\n"
-              f"• <b>Repo:</b> <code>{repo}</code>\n"
-              f"• <b>Trigger:</b> <code>{event_name}</code> (<code>{ref}</code>)\n"
-              f"• <b>Commit:</b> <code>{sha}</code> ({actor})\n"
-              f"• <b>Progress CI:</b> <a href=\"{run_url}\">Lihat Log GitHub Actions</a>"
-          )
-
-          url = f"https://api.telegram.org/bot{token}/sendMessage"
-          payload = json.dumps({
-              "chat_id": channel,
-              "text": text,
-              "parse_mode": "HTML",
-              "disable_web_page_preview": True
-          }).encode("utf-8")
-
-          req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-          with urllib.request.urlopen(req, timeout=20) as resp:
-              print("Telegram start notification sent:", resp.status)
-          PY
-
-      - name: Auto-Bump Version & Sync C Header
+      - name: Bump version
         id: ver
+        env:
+          BUMP_TYPE: ${{ inputs.bump_type }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -99,17 +57,20 @@ jobs:
           PATCH=${PATCH:-0}
           CUR_CODE=${CUR_CODE:-80}
 
-          BUMP="${{ github.event.inputs.bump_type || 'patch' }}"
-          if [ "$BUMP" = "major" ]; then
-            MAJOR=$((MAJOR + 1))
-            MINOR=0
-            PATCH=0
-          elif [ "$BUMP" = "minor" ]; then
-            MINOR=$((MINOR + 1))
-            PATCH=0
-          else
-            PATCH=$((PATCH + 1))
-          fi
+          case "${BUMP_TYPE:-patch}" in
+            major)
+              MAJOR=$((MAJOR + 1))
+              MINOR=0
+              PATCH=0
+              ;;
+            minor)
+              MINOR=$((MINOR + 1))
+              PATCH=0
+              ;;
+            *)
+              PATCH=$((PATCH + 1))
+              ;;
+          esac
 
           NEW_VER="v${MAJOR}.${MINOR}.${PATCH}"
           NEW_CODE=$((CUR_CODE + 1))
@@ -121,77 +82,41 @@ jobs:
 
           echo "new_ver=${NEW_VER}" >> "$GITHUB_OUTPUT"
           echo "new_code=${NEW_CODE}" >> "$GITHUB_OUTPUT"
-          echo "Version bumped: ${CUR_VER} (${CUR_CODE}) -> ${NEW_VER} (${NEW_CODE})"
 
-      - name: Generate Bilingual Auto-Changelog (Indonesia & English)
-        id: changelog
+      - name: Prepare changelog
+        env:
+          CUSTOM_NOTES: ${{ inputs.release_notes }}
         run: |
           PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
-          echo "prev_tag=${PREV_TAG}" >> "$GITHUB_OUTPUT"
-
           if [ -n "$PREV_TAG" ]; then
-            RAW_COMMITS=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"%s (%h)" | grep -v '\[skip ci\]' || true)
+            git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s (%h)" | grep -v '^-'$ > /tmp/raw_commits.txt || true
           else
-            RAW_COMMITS=$(git log -n 15 --no-merges --pretty=format:"%s (%h)" | grep -v '\[skip ci\]' || true)
+            git log -n 10 --no-merges --pretty=format:"- %s (%h)" > /tmp/raw_commits.txt || true
           fi
 
-          if [ -z "$RAW_COMMITS" ]; then
-            RAW_COMMITS=$(git log -n 1 --pretty=format:"%s (%h)")
+          if [ ! -s /tmp/raw_commits.txt ]; then
+            git log -n 1 --pretty=format:"- %s (%h)" > /tmp/raw_commits.txt
           fi
-
-          printf "%s\n" "$RAW_COMMITS" > /tmp/raw_commits.txt
 
           python3 - << 'PY'
-          with open("/tmp/raw_commits.txt", "r", encoding="utf-8") as f:
-              lines = [ln.strip() for ln in f if ln.strip()]
+          import os
 
-          id_items = []
-          en_items = []
-          for ln in lines:
-              lower = ln.lower()
-              if lower.startswith("feat"):
-                  id_items.append(f"• [Fitur] {ln}")
-                  en_items.append(f"• [Feature] {ln}")
-              elif lower.startswith("fix"):
-                  id_items.append(f"• [Perbaikan] {ln}")
-                  en_items.append(f"• [Fix] {ln}")
-              elif lower.startswith("perf") or lower.startswith("refactor"):
-                  id_items.append(f"• [Optimisasi] {ln}")
-                  en_items.append(f"• [Optimization] {ln}")
-              elif lower.startswith("ci") or lower.startswith("docs"):
-                  id_items.append(f"• [CI/Docs] {ln}")
-                  en_items.append(f"• [CI/Docs] {ln}")
-              else:
-                  id_items.append(f"• [Pembaruan] {ln}")
-                  en_items.append(f"• [Update] {ln}")
+          custom = os.environ.get("CUSTOM_NOTES", "").strip()
+          if custom:
+              out = custom
+          else:
+              with open("/tmp/raw_commits.txt", "r", encoding="utf-8") as f:
+                  lines = [ln.strip() for ln in f if ln.strip() and "chore(release):" not in ln]
+              out = "\n".join(lines) if lines else "- Maintenance build"
 
-          with open("/tmp/changelog_id.txt", "w", encoding="utf-8") as f:
-              f.write("\n".join(id_items) + "\n")
-
-          with open("/tmp/changelog_en.txt", "w", encoding="utf-8") as f:
-              f.write("\n".join(en_items) + "\n")
+          with open("/tmp/changelog.txt", "w", encoding="utf-8") as f:
+              f.write(out + "\n")
           PY
 
-          cat << EOF > /tmp/release_notes.md
-          ## YinZero Universal ${{ steps.ver.outputs.new_ver }} (versionCode ${{ steps.ver.outputs.new_code }})
-
-          ### 🇮🇩 Catatan Perubahan (Bahasa Indonesia)
-          $(cat /tmp/changelog_id.txt)
-
-          ### 🇬🇧 Changelog (English)
-          $(cat /tmp/changelog_en.txt)
-
-          ### Fungsi & Cara Kerja Sistem / System Architecture
-          - **Core Native C11 (`yinzerod`):** Deteksi otomatis Android SDK, kernel, ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`), SoC vendor, dan root manager (Magisk, KernelSU, APatch).
-          - **Universal Metamodule Auto-Detect:** Mengenali metode mount aktif (**OverlayFS**, **Magic Mount**, **VFS / SUSFS**, **Bind Mount**, dan **Magisk Magic Mount**) serta membatalkan instalasi secara otomatis apabila metamodule kosong/tidak terpasang pada KernelSU/APatch.
-          - **Logger Optimizer Non-Destruktif:** Memangkas verbose/debug log kernel (`printk` level 4) dan ring buffer `logd` (`debug`/`verbose` 64K) sambil tetap mempertahankan `logd`, `tombstoned`, `crash_dump`, `auditd`, dan `thermal`.
-          - **Wakelock Optimizer Terproteksi:** Mengaudit `/sys/class/wakeup` dan membatasi `WAKE_LOCK` khusus aplikasi pihak ketiga (`UID >= 10000`) tanpa mengganggu alarm, telephony, charging, thermal, dan suspend.
-          EOF
-
-      - name: Install Build & Static Analysis Tools
+      - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y clang binutils zip
 
-      - name: Run Static Analysis & Host Unit Tests (ASan/UBSan)
+      - name: Static analysis & host tests
         run: |
           make static-check
           make test
@@ -202,25 +127,34 @@ jobs:
           ndk-version: r27d
           local-cache: true
 
-      - name: Cross-Compile All ABIs, Verify ELF & Build Reproducible ZIP
+      - name: Cross-compile & package
         id: pkg
         run: |
           make package VER_NAME="${{ steps.ver.outputs.new_ver }}" VER_CODE="${{ steps.ver.outputs.new_code }}"
           ZIP_FILE="dist/YinZero-Universal-${{ steps.ver.outputs.new_ver }}.zip"
           SHA256_VAL=$(sha256sum "$ZIP_FILE" | awk '{print $1}')
-          echo "zip_file=${ZIP_FILE}" >> "$GITHUB_OUTPUT"
           echo "sha256=${SHA256_VAL}" >> "$GITHUB_OUTPUT"
           (cd dist && sha256sum -c *.sha256)
 
-      - name: Commit Auto-Version & Push Git Tag
+          cat << EOF > /tmp/release_notes.md
+          ## YinZero Universal ${{ steps.ver.outputs.new_ver }} (${{ steps.ver.outputs.new_code }})
+
+          ### Changes
+          $(cat /tmp/changelog.txt)
+
+          ### Checksum
+          - SHA-256: \`${SHA256_VAL}\`
+          EOF
+
+      - name: Commit version & push tag
         run: |
           git add module.prop include/yinzero.h
-          git commit -m "chore(release): bump version to ${{ steps.ver.outputs.new_ver }} [skip ci]"
-          git tag -a "${{ steps.ver.outputs.new_ver }}" -m "YinZero Universal ${{ steps.ver.outputs.new_ver }}"
-          git push origin HEAD:${{ github.ref_name }}
+          git commit -m "chore(release): ${{ steps.ver.outputs.new_ver }}"
+          git tag -a "${{ steps.ver.outputs.new_ver }}" -m "${{ steps.ver.outputs.new_ver }}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
           git push origin "${{ steps.ver.outputs.new_ver }}"
 
-      - name: Create GitHub Release
+      - name: Publish GitHub Release
         id: gh_release
         uses: softprops/action-gh-release@v2
         with:
@@ -232,7 +166,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Notify Telegram Channel (@ditzkrx6886) - Final Status
+      - name: Notify Telegram
         if: always()
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -247,7 +181,7 @@ jobs:
 
           token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
           if not token:
-              print("TELEGRAM_BOT_TOKEN secret is not set; skipping final notification.")
+              print("TELEGRAM_BOT_TOKEN not set; skipping Telegram notification.")
               raise SystemExit(0)
 
           channel = os.environ.get("TELEGRAM_CHANNEL", "@ditzkrx6886")
@@ -255,23 +189,10 @@ jobs:
           repo = os.environ.get("GITHUB_REPOSITORY", "")
           ref = os.environ.get("GITHUB_REF_NAME", "")
           sha = os.environ.get("GITHUB_SHA", "")[:7]
-          actor = os.environ.get("GITHUB_ACTOR", "")
           run_id = os.environ.get("GITHUB_RUN_ID", "")
           server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
           repo_url = f"{server}/{repo}"
           run_url = f"{repo_url}/actions/runs/{run_id}"
-
-          def send_tg(text_html):
-              url = f"https://api.telegram.org/bot{token}/sendMessage"
-              payload = json.dumps({
-                  "chat_id": channel,
-                  "text": text_html,
-                  "parse_mode": "HTML",
-                  "disable_web_page_preview": True
-              }).encode("utf-8")
-              req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-              with urllib.request.urlopen(req, timeout=25) as resp:
-                  print("Telegram message sent:", resp.status)
 
           if status == "success":
               ver = html.escape(os.environ.get("NEW_VER", ""))
@@ -280,45 +201,37 @@ jobs:
               rel_url = os.environ.get("RELEASE_URL") or f"{repo_url}/releases/tag/{ver}"
               dl_url = f"{repo_url}/releases/download/{ver}/YinZero-Universal-{ver}.zip"
 
-              cl_id = ""
-              cl_en = ""
-              if os.path.exists("/tmp/changelog_id.txt"):
-                  with open("/tmp/changelog_id.txt", "r", encoding="utf-8") as f:
-                      cl_id = html.escape(f.read().strip())
-              if os.path.exists("/tmp/changelog_en.txt"):
-                  with open("/tmp/changelog_en.txt", "r", encoding="utf-8") as f:
-                      cl_en = html.escape(f.read().strip())
+              changes = ""
+              if os.path.exists("/tmp/changelog.txt"):
+                  with open("/tmp/changelog.txt", "r", encoding="utf-8") as f:
+                      changes = html.escape(f.read().strip())
+              if len(changes) > 1200:
+                  changes = changes[:1190] + "\n..."
 
-              if len(cl_id) > 700:
-                  cl_id = cl_id[:690] + "\n..."
-              if len(cl_en) > 700:
-                  cl_en = cl_en[:690] + "\n..."
-
-              msg = (
-                  f"<b>✅ YinZero Universal {ver} (Code {code}) — Build &amp; Release Selesai</b>\n\n"
-                  f"<b>📌 Fungsi &amp; Cara Kerja Sistem:</b>\n"
-                  f"• <b>Core Native C11 (<code>yinzerod</code>):</b> Deteksi otomatis versi Android, kernel, ABI (<code>arm64-v8a</code>, <code>armeabi-v7a</code>, <code>x86_64</code>, <code>x86</code>), SoC, dan root (Magisk / KernelSU / APatch).\n"
-                  f"• <b>Universal Metamodule Auto-Detect:</b> Mendukung seluruh backend mount (<b>OverlayFS</b>, <b>Magic Mount</b>, <b>VFS / SUSFS</b>, <b>Bind Mount</b>) dan otomatis membatalkan instalasi jika metamodule kosong/tidak aktif.\n"
-                  f"• <b>Logger Optimizer:</b> Mengurangi verbose/debug log (<code>printk</code> level 4 &amp; ring buffer <code>debug/verbose</code> 64K) tanpa mematikan <code>logd</code>, <code>tombstoned</code>, <code>crash_dump</code>, <code>auditd</code>, atau <code>thermal</code>.\n"
-                  f"• <b>Wakelock Optimizer:</b> Audit <code>/sys/class/wakeup</code> dan batasi <code>WAKE_LOCK</code> khusus aplikasi pihak ketiga (<code>UID &gt;= 10000</code>) dengan perlindungan alarm, telephony, charging, dan suspend.\n\n"
-                  f"<b>🇮🇩 Auto Changelog (Indonesia):</b>\n<pre>{cl_id}</pre>\n"
-                  f"<b>🇬🇧 Auto Changelog (English):</b>\n<pre>{cl_en}</pre>\n"
-                  f"<b>🔐 SHA-256:</b>\n<code>{sha256_val}</code>\n\n"
-                  f"<b>🔗 Tautan / Links:</b>\n"
-                  f"• <a href=\"{repo_url}\">GitHub Repository</a>\n"
-                  f"• <a href=\"{rel_url}\">GitHub Release ({ver})</a>\n"
-                  f"• <a href=\"{dl_url}\">Download YinZero-Universal-{ver}.zip</a>\n"
-                  f"• <a href=\"{run_url}\">Workflow Logs</a>"
+              text = (
+                  f"<b>YinZero Universal {ver} ({code})</b>\n\n"
+                  f"<b>Changes:</b>\n<pre>{changes}</pre>\n\n"
+                  f"<b>SHA-256:</b>\n<code>{sha256_val}</code>\n\n"
+                  f"<a href=\"{rel_url}\">Release</a> | "
+                  f"<a href=\"{dl_url}\">Download ZIP</a> | "
+                  f"<a href=\"{run_url}\">Build Log</a>"
               )
-              send_tg(msg)
           else:
-              msg = (
-                  f"<b>❌ YinZero Universal — Build {html.escape(status.upper())}</b>\n\n"
-                  f"• <b>Repo:</b> <code>{html.escape(repo)}</code>\n"
-                  f"• <b>Branch:</b> <code>{html.escape(ref)}</code>\n"
-                  f"• <b>Commit:</b> <code>{html.escape(sha)}</code> ({html.escape(actor)})\n"
-                  f"• <b>Status:</b> <code>{html.escape(status)}</code>\n"
-                  f"• <b>Detail Error / Log:</b> <a href=\"{run_url}\">Buka Log GitHub Actions</a>"
+              text = (
+                  f"<b>YinZero Universal Build Failed</b>\n"
+                  f"Branch: <code>{html.escape(ref)}</code> | Commit: <code>{html.escape(sha)}</code>\n"
+                  f"<a href=\"{run_url}\">Build Log</a>"
               )
-              send_tg(msg)
+
+          url = f"https://api.telegram.org/bot{token}/sendMessage"
+          payload = json.dumps({
+              "chat_id": channel,
+              "text": text,
+              "parse_mode": "HTML",
+              "disable_web_page_preview": True
+          }).encode("utf-8")
+
+          req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+          with urllib.request.urlopen(req, timeout=25) as resp:
+              print("Telegram notified:", resp.status)
           PY
