@@ -336,9 +336,6 @@ bool yz_prop_set(const yz_device_info_t *dev, const char *key, const char *val) 
     if (dev == NULL || key == NULL || val == NULL) {
         return false;
     }
-    if (yz_is_protected_property(key)) {
-        return false;
-    }
     if ((dev->capabilities & YZ_CAP_RESETPROP) == 0 || dev->resetprop_bin[0] == '\0') {
         return false;
     }

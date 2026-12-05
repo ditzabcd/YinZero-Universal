@@ -12,15 +12,17 @@ void yz_config_set_defaults(yz_config_t *cfg) {
     }
     memset(cfg, 0, sizeof(*cfg));
     cfg->enabled = 1;
+    cfg->aggressive_mode = 1;
+    cfg->stub_binaries = 1;
     cfg->reduce_verbose_logs = 1;
-    cfg->preserve_crash_logs = 1;
+    cfg->preserve_crash_logs = 0;
     cfg->trim_kernel_printk = 1;
-    cfg->printk_level = 4; /* KERN_WARNING: keep emerg/alert/crit/err/warn */
+    cfg->printk_level = 0;
     cfg->disable_ftrace = 1;
     cfg->disable_vendor_diag = 1;
     cfg->disable_ramdumps = 1;
     cfg->wakelock_opt = 1;
-    cfg->wakelock_threshold_ms = 60000;
+    cfg->wakelock_threshold_ms = 5000;
     cfg->clean_stale_logs = 1;
     cfg->font_override = 1;
     cfg->boot_stabilize_sec = 5;
@@ -31,15 +33,17 @@ yz_status_t yz_config_validate(const yz_config_t *cfg) {
         return YZ_ERR_INVALID;
     }
     if (cfg->enabled < 0 || cfg->enabled > 1) return YZ_ERR_INVALID;
+    if (cfg->aggressive_mode < 0 || cfg->aggressive_mode > 1) return YZ_ERR_INVALID;
+    if (cfg->stub_binaries < 0 || cfg->stub_binaries > 1) return YZ_ERR_INVALID;
     if (cfg->reduce_verbose_logs < 0 || cfg->reduce_verbose_logs > 1) return YZ_ERR_INVALID;
     if (cfg->preserve_crash_logs < 0 || cfg->preserve_crash_logs > 1) return YZ_ERR_INVALID;
     if (cfg->trim_kernel_printk < 0 || cfg->trim_kernel_printk > 1) return YZ_ERR_INVALID;
-    if (cfg->printk_level < 1 || cfg->printk_level > 7) return YZ_ERR_INVALID;
+    if (cfg->printk_level < 0 || cfg->printk_level > 7) return YZ_ERR_INVALID;
     if (cfg->disable_ftrace < 0 || cfg->disable_ftrace > 1) return YZ_ERR_INVALID;
     if (cfg->disable_vendor_diag < 0 || cfg->disable_vendor_diag > 1) return YZ_ERR_INVALID;
     if (cfg->disable_ramdumps < 0 || cfg->disable_ramdumps > 1) return YZ_ERR_INVALID;
     if (cfg->wakelock_opt < 0 || cfg->wakelock_opt > 1) return YZ_ERR_INVALID;
-    if (cfg->wakelock_threshold_ms < 5000 || cfg->wakelock_threshold_ms > 3600000) return YZ_ERR_INVALID;
+    if (cfg->wakelock_threshold_ms < 1000 || cfg->wakelock_threshold_ms > 3600000) return YZ_ERR_INVALID;
     if (cfg->clean_stale_logs < 0 || cfg->clean_stale_logs > 1) return YZ_ERR_INVALID;
     if (cfg->font_override < 0 || cfg->font_override > 1) return YZ_ERR_INVALID;
     if (cfg->boot_stabilize_sec < 1 || cfg->boot_stabilize_sec > 60) return YZ_ERR_INVALID;
@@ -104,6 +108,8 @@ static yz_status_t parse_config_file(const char *path, yz_config_t *out_cfg) {
         }
 
         if (strcmp(key, "enabled") == 0) tmp.enabled = iv;
+        else if (strcmp(key, "aggressive_mode") == 0) tmp.aggressive_mode = iv;
+        else if (strcmp(key, "stub_binaries") == 0) tmp.stub_binaries = iv;
         else if (strcmp(key, "reduce_verbose_logs") == 0) tmp.reduce_verbose_logs = iv;
         else if (strcmp(key, "preserve_crash_logs") == 0) tmp.preserve_crash_logs = iv;
         else if (strcmp(key, "trim_kernel_printk") == 0) tmp.trim_kernel_printk = iv;
@@ -143,8 +149,10 @@ yz_status_t yz_config_save_atomic(const char *path, const yz_config_t *cfg) {
     }
 
     fprintf(fp,
-            "# YinZero Universal Configuration (" YZ_VERSION_STR ")\n"
+            "# YinZero Universal Aggressive Configuration (" YZ_VERSION_STR ")\n"
             "enabled=%d\n"
+            "aggressive_mode=%d\n"
+            "stub_binaries=%d\n"
             "reduce_verbose_logs=%d\n"
             "preserve_crash_logs=%d\n"
             "trim_kernel_printk=%d\n"
@@ -158,6 +166,8 @@ yz_status_t yz_config_save_atomic(const char *path, const yz_config_t *cfg) {
             "font_override=%d\n"
             "boot_stabilize_sec=%d\n",
             cfg->enabled,
+            cfg->aggressive_mode,
+            cfg->stub_binaries,
             cfg->reduce_verbose_logs,
             cfg->preserve_crash_logs,
             cfg->trim_kernel_printk,

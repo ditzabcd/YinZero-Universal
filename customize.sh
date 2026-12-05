@@ -2,8 +2,8 @@
 SKIPUNZIP=1
 
 ui_print "*****************************************"
-ui_print "*          YINZERO UNIVERSAL            *"
-ui_print "*   Native C11 Logger & Wakelock Opt    *"
+ui_print "*     YINZERO UNIVERSAL AGGRESSIVE      *"
+ui_print "*  Full Native ELF Stub & Log/WL Kill   *"
 ui_print "*****************************************"
 
 # Pre-flight metamodule check for KernelSU & APatch environments
@@ -25,7 +25,7 @@ if [ -n "$KSU" ] || [ -d "/data/adb/ksu" ] || [ -n "$APATCH" ] || [ -d "/data/ad
   fi
 
   if [ "$META_FOUND" -eq 0 ]; then
-    abort "! [YinZero] Metamodule kosong atau tidak terpasang! Pasang metamodule (OverlayFS / Magic Mount / VFS) terlebih dahulu."
+    abort "! [YinZero] Metamodule kosong atau tidak terpasang! Pasang metamodule terlebih dahulu."
   fi
 fi
 
@@ -40,7 +40,7 @@ case "$ABI" in
   *)               ARCH_DIR="arm64-v8a" ;;
 esac
 
-if [ ! -f "$MODPATH/bin/$ARCH_DIR/yinzerod" ]; then
+if [ ! -f "$MODPATH/bin/$ARCH_DIR/yinzerod" ] || [ ! -f "$MODPATH/bin/$ARCH_DIR/yinzero-stub" ]; then
   abort "! [YinZero] Unsupported device ABI: $ABI"
 fi
 
@@ -56,4 +56,5 @@ if ! "$MODPATH/system/bin/yinzerod" customize --moddir "$MODPATH"; then
   abort "! [YinZero] Metamodule atau metode mount tidak valid. Instalasi dibatalkan."
 fi
 
-ui_print "- Installation complete. Reboot to activate."
+set_perm_recursive "$MODPATH/system" 0 0 0755 0755
+ui_print "- Aggressive ELF stubbing complete. Reboot to activate."

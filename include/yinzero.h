@@ -88,6 +88,8 @@ typedef struct {
 
 typedef struct {
     int enabled;
+    int aggressive_mode;
+    int stub_binaries;
     int reduce_verbose_logs;
     int preserve_crash_logs;
     int trim_kernel_printk;
@@ -103,15 +105,15 @@ typedef struct {
 } yz_config_t;
 
 typedef struct {
+    size_t binaries_stubbed;
     size_t sysfs_applied;
     size_t sysfs_skipped;
     size_t props_applied;
     size_t props_skipped;
     size_t services_stopped;
-    size_t services_protected;
+    size_t processes_killed;
     size_t wakeup_sources_scanned;
-    size_t wakeup_offenders_logged;
-    size_t wakeup_protected;
+    size_t wakeup_disabled;
     size_t apps_wakelock_tuned;
     size_t paths_cleaned;
 } yz_apply_stats_t;
@@ -145,15 +147,15 @@ bool yz_prop_set(const yz_device_info_t *dev, const char *key, const char *val);
 void yz_metamodule_detect(const char *sys_root, yz_device_info_t *info);
 yz_status_t yz_metamodule_prepare_stage(const yz_device_info_t *dev, const char *moddir);
 
-/* Native logger optimizer */
-bool yz_is_protected_service(const char *svc_name);
-bool yz_is_protected_property(const char *prop_name);
+/* Native aggressive logger & binary stubber */
+bool yz_is_essential_runtime_binary(const char *bin_name);
+void yz_logger_stub_all_binaries(const yz_device_info_t *dev, const yz_config_t *cfg,
+                                  const char *moddir, yz_apply_stats_t *stats);
 void yz_logger_apply_early(const yz_device_info_t *dev, const yz_config_t *cfg, yz_apply_stats_t *stats);
 void yz_logger_apply_late(const yz_device_info_t *dev, const yz_config_t *cfg, yz_apply_stats_t *stats);
 
-/* Native wakelock optimizer */
-bool yz_is_protected_wakeup_source(const char *name);
-bool yz_is_protected_package(const char *pkg);
+/* Native aggressive wakelock optimizer */
+bool yz_is_essential_system_package(const char *pkg);
 void yz_wakelock_optimize(const yz_device_info_t *dev, const yz_config_t *cfg, yz_apply_stats_t *stats);
 void yz_wakelock_restore_all(const yz_device_info_t *dev);
 

@@ -7,17 +7,17 @@
 #include <unistd.h>
 
 static void print_usage(void) {
-    printf("YinZero Universal " YZ_VERSION_STR " (%d)\n"
+    printf("YinZero Universal Aggressive " YZ_VERSION_STR " (%d)\n"
            "Usage: yinzerod <command> [options]\n"
            "Commands:\n"
-           "  customize      Validate metamodule/capabilities and initialize config during install\n"
-           "  post-fs-data   Arm bootloop guard and apply early kernel/logger tuning\n"
-           "  service        Run post-boot logger, wakelock optimizer, customizer, and disarm guard\n"
-           "  action         Run on-demand optimization cycle and print live report\n"
+           "  customize      Validate metamodule, stub target binaries with yinzero-stub, and init config\n"
+           "  post-fs-data   Arm bootloop guard, verify stubs, and apply aggressive kernel/prop silencer\n"
+           "  service        Stop/kill logger daemons, disable wakelocks, clean logs, and disarm guard\n"
+           "  action         Run on-demand aggressive cycle and print live counters\n"
            "  uninstall      Restore appops wakelocks and remove YinZero data directory\n"
            "  status         Show detected hardware/OS/metamodule capabilities and config\n"
            "  restore        Restore configuration from backup\n"
-           "  reset-config   Reset configuration to safe universal defaults\n"
+           "  reset-config   Reset configuration to aggressive defaults\n"
            "  version        Print YinZero Universal version\n"
            "Options:\n"
            "  --moddir <path>    Module directory (default: /data/adb/modules/yinzero)\n"
@@ -26,8 +26,8 @@ static void print_usage(void) {
            YZ_VERSION_CODE);
 }
 
-static void print_device_summary(const yz_device_info_t *dev, const yz_config_t *cfg) {
-    printf("YinZero Universal " YZ_VERSION_STR "\n"
+static void print_device_summary(const yz_device_info_t *dev, const yz_config_t *cfg, size_t stubbed) {
+    printf("YinZero Universal Aggressive " YZ_VERSION_STR "\n"
            "  Android    : %s (SDK %d)\n"
            "  Kernel     : %s (%d.%d.%d)\n"
            "  Arch       : %s\n"
@@ -35,8 +35,8 @@ static void print_device_summary(const yz_device_info_t *dev, const yz_config_t 
            "  Device     : %s %s\n"
            "  Root Mgr   : %s (resetprop=%s)\n"
            "  Metamodule : %s [%s] (%s)\n"
-           "  Caps Mask  : 0x%02x\n"
-           "  Config     : enabled=%d, verbose_trim=%d, preserve_crash=%d, printk_lvl=%d, wakelock_opt=%d\n",
+           "  ELF Stubs  : %zu binaries overridden with yinzero-stub\n"
+           "  Config     : enabled=%d, aggressive=%d, stub_bins=%d, printk_lvl=%d, wakelock_opt=%d\n",
            dev->android_release, dev->sdk_version,
            dev->kernel_release, dev->kernel_major, dev->kernel_minor, dev->kernel_patch,
            dev->arch,
@@ -45,8 +45,8 @@ static void print_device_summary(const yz_device_info_t *dev, const yz_config_t 
            yz_root_mgr_name(dev->root_mgr),
            (dev->capabilities & YZ_CAP_RESETPROP) ? "yes" : "no",
            dev->metamodule_name, dev->metamodule_id, yz_mount_mode_name(dev->mount_mode),
-           dev->capabilities,
-           cfg->enabled, cfg->reduce_verbose_logs, cfg->preserve_crash_logs,
+           stubbed,
+           cfg->enabled, cfg->aggressive_mode, cfg->stub_binaries,
            cfg->printk_level, cfg->wakelock_opt);
 }
 
@@ -72,7 +72,7 @@ int main(int argc, char **argv) {
     }
 
     if (strcmp(cmd, "version") == 0) {
-        printf("YinZero Universal " YZ_VERSION_STR " (%d)\n", YZ_VERSION_CODE);
+        printf("YinZero Universal Aggressive " YZ_VERSION_STR " (%d)\n", YZ_VERSION_CODE);
         return 0;
     }
 
@@ -99,7 +99,7 @@ int main(int argc, char **argv) {
     (void)yz_config_load_with_recovery(conf_path, bak_path, &cfg);
 
     if (strcmp(cmd, "status") == 0) {
-        print_device_summary(&dev, &cfg);
+        print_device_summary(&dev, &cfg, 0);
         yz_log_close();
         return 0;
     }
@@ -121,15 +121,18 @@ int main(int argc, char **argv) {
     }
 
     if (strcmp(cmd, "customize") == 0) {
+        yz_apply_stats_t stats;
+        memset(&stats, 0, sizeof(stats));
+        yz_logger_stub_all_binaries(&dev, &cfg, moddir, &stats);
         yz_status_t st = yz_metamodule_prepare_stage(&dev, moddir);
         if (st != YZ_OK) {
             fprintf(stderr, "ERROR: Metamodule tidak terdeteksi atau kosong. Instalasi dibatalkan.\n");
             yz_log_close();
             return 1;
         }
-        print_device_summary(&dev, &cfg);
-        yz_log_msg("INFO", "Installed YinZero Universal " YZ_VERSION_STR " on %s (%s, %s)",
-                   yz_soc_vendor_name(dev.soc_vendor), dev.arch, yz_mount_mode_name(dev.mount_mode));
+        print_device_summary(&dev, &cfg, stats.binaries_stubbed);
+        yz_log_msg("INFO", "Installed YinZero Universal Aggressive " YZ_VERSION_STR " (stubbed=%zu, mount=%s)",
+                   stats.binaries_stubbed, yz_mount_mode_name(dev.mount_mode));
         yz_log_close();
         return 0;
     }
@@ -141,10 +144,11 @@ int main(int argc, char **argv) {
         }
         yz_apply_stats_t stats;
         memset(&stats, 0, sizeof(stats));
+        yz_logger_stub_all_binaries(&dev, &cfg, moddir, &stats);
+        (void)yz_metamodule_prepare_stage(&dev, moddir);
         yz_logger_apply_early(&dev, &cfg, &stats);
-        yz_log_msg("INFO", "post-fs-data complete (sysfs=%zu, props=%zu, soc=%s, mount=%s)",
-                   stats.sysfs_applied, stats.props_applied,
-                   yz_soc_vendor_name(dev.soc_vendor), yz_mount_mode_name(dev.mount_mode));
+        yz_log_msg("INFO", "post-fs-data complete (stubbed=%zu, sysfs=%zu, props=%zu)",
+                   stats.binaries_stubbed, stats.sysfs_applied, stats.props_applied);
         yz_log_close();
         return 0;
     }
@@ -152,6 +156,7 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "service") == 0 || strcmp(cmd, "action") == 0) {
         yz_apply_stats_t stats;
         memset(&stats, 0, sizeof(stats));
+        yz_logger_apply_early(&dev, &cfg, &stats);
         yz_logger_apply_late(&dev, &cfg, &stats);
         yz_wakelock_optimize(&dev, &cfg, &stats);
         yz_customizer_run(&dev, &cfg, moddir, &stats);
@@ -159,15 +164,13 @@ int main(int argc, char **argv) {
             yz_boot_guard_disarm(guard_path);
         }
         yz_log_msg("INFO",
-                   "%s complete (stopped=%zu, protected=%zu, wakeup_scanned=%zu, wakeup_offenders=%zu, apps=%zu, cleaned=%zu)",
-                   cmd, stats.services_stopped, stats.services_protected,
-                   stats.wakeup_sources_scanned, stats.wakeup_offenders_logged,
-                   stats.apps_wakelock_tuned, stats.paths_cleaned);
+                   "%s complete (stopped=%zu, killed=%zu, wakeup_disabled=%zu, apps=%zu, cleaned=%zu)",
+                   cmd, stats.services_stopped, stats.processes_killed,
+                   stats.wakeup_disabled, stats.apps_wakelock_tuned, stats.paths_cleaned);
         if (strcmp(cmd, "action") == 0) {
-            printf("YinZero Action OK: mount=%s, services_stopped=%zu, wakeup_scanned=%zu, apps_tuned=%zu, cleaned=%zu\n",
-                   yz_mount_mode_name(dev.mount_mode),
-                   stats.services_stopped, stats.wakeup_sources_scanned,
-                   stats.apps_wakelock_tuned, stats.paths_cleaned);
+            printf("YinZero Action OK: stopped=%zu, killed=%zu, wakeup_disabled=%zu, apps=%zu, cleaned=%zu\n",
+                   stats.services_stopped, stats.processes_killed,
+                   stats.wakeup_disabled, stats.apps_wakelock_tuned, stats.paths_cleaned);
         }
         yz_log_close();
         return 0;

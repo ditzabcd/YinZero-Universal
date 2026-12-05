@@ -27,70 +27,19 @@ static bool contains_token_ci(const char *haystack, const char *needle) {
     return false;
 }
 
-bool yz_is_protected_wakeup_source(const char *name) {
-    if (name == NULL || name[0] == '\0') {
-        return true;
-    }
-    const char *protected_tokens[] = {
-        "alarm",
-        "rtc",
-        "timerfd",
-        "modem",
-        "ril",
-        "qmi",
-        "ccci",
-        "rmnet",
-        "ipc",
-        "charger",
-        "battery",
-        "usb",
-        "typec",
-        "pd",
-        "bms",
-        "fg",
-        "thermal",
-        "tsens",
-        "powermanager",
-        "suspend",
-        "autosleep",
-        "gpio",
-        "key",
-        "power_button"
-    };
-    for (size_t i = 0; i < sizeof(protected_tokens) / sizeof(protected_tokens[0]); i++) {
-        if (contains_token_ci(name, protected_tokens[i])) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool yz_is_protected_package(const char *pkg) {
+bool yz_is_essential_system_package(const char *pkg) {
     if (pkg == NULL || pkg[0] == '\0') {
         return true;
     }
-    if (strcmp(pkg, "android") == 0 || strncmp(pkg, "com.android.", 12) == 0) {
+    if (strcmp(pkg, "android") == 0 ||
+        strcmp(pkg, "com.android.systemui") == 0 ||
+        strcmp(pkg, "com.android.settings") == 0) {
         return true;
     }
-    const char *protected_pkg_tokens[] = {
-        "dialer",
-        "telecom",
-        "telephony",
-        "messaging",
-        "mms",
-        "deskclock",
-        "clock",
-        "alarm",
-        "gms",
-        "gsf",
-        "magisk",
-        "kernelsu",
-        "apatch"
-    };
-    for (size_t i = 0; i < sizeof(protected_pkg_tokens) / sizeof(protected_pkg_tokens[0]); i++) {
-        if (contains_token_ci(pkg, protected_pkg_tokens[i])) {
-            return true;
-        }
+    if (contains_token_ci(pkg, "magisk") ||
+        contains_token_ci(pkg, "kernelsu") ||
+        contains_token_ci(pkg, "apatch")) {
+        return true;
     }
     return false;
 }
@@ -109,9 +58,9 @@ static bool read_sysfs_line(const char *path, char *out, size_t cap) {
     return ok;
 }
 
-static void audit_kernel_wakeup_sources(const yz_device_info_t *dev,
-                                        const yz_config_t *cfg,
-                                        yz_apply_stats_t *stats) {
+static void disable_kernel_wakeup_sources(const yz_device_info_t *dev,
+                                          const yz_config_t *cfg,
+                                          yz_apply_stats_t *stats) {
     char wakeup_dir[YZ_MAX_PATH];
     yz_resolve_path(dev->sys_root, "/sys/class/wakeup", wakeup_dir, sizeof(wakeup_dir));
 
@@ -137,10 +86,10 @@ static void audit_kernel_wakeup_sources(const yz_device_info_t *dev,
             stats->wakeup_sources_scanned++;
         }
 
-        if (yz_is_protected_wakeup_source(name_buf)) {
-            if (stats != NULL) {
-                stats->wakeup_protected++;
-            }
+        /* Never disable physical power button / gpio key wakeups so screen can wake up */
+        if (contains_token_ci(name_buf, "power_button") ||
+            contains_token_ci(name_buf, "gpio-keys") ||
+            contains_token_ci(name_buf, "qpnp_pon")) {
             continue;
         }
 
@@ -150,18 +99,21 @@ static void audit_kernel_wakeup_sources(const yz_device_info_t *dev,
             total_ms = strtoll(time_buf, NULL, 10);
         }
 
-        if (total_ms >= (long long)cfg->wakelock_threshold_ms) {
-            if (stats != NULL) {
-                stats->wakeup_offenders_logged++;
+        if (cfg->aggressive_mode || total_ms >= (long long)cfg->wakelock_threshold_ms) {
+            char wake_ctrl[160];
+            (void)snprintf(wake_ctrl, sizeof(wake_ctrl), "/sys/class/wakeup/%s/device/power/wakeup", ent->d_name);
+            if (yz_sysfs_write_str(dev->sys_root, wake_ctrl, "disabled")) {
+                if (stats != NULL) {
+                    stats->wakeup_disabled++;
+                }
             }
-            yz_log_msg("INFO", "Wakelock audit: non-critical source '%s' held %lld ms",
-                       name_buf, total_ms);
         }
     }
     closedir(d);
 }
 
-static void run_appops_wakelock(const yz_device_info_t *dev, const char *pkg, const char *mode) {
+static void run_appops_cmd(const yz_device_info_t *dev, const char *pkg,
+                           const char *op, const char *mode) {
     char cmd_bin[YZ_MAX_PATH];
     yz_resolve_path(dev->sys_root, "/system/bin/cmd", cmd_bin, sizeof(cmd_bin));
     if (access(cmd_bin, X_OK) != 0) {
@@ -175,7 +127,7 @@ static void run_appops_wakelock(const yz_device_info_t *dev, const char *pkg, co
             (void)dup2(devnull, STDERR_FILENO);
             close(devnull);
         }
-        execl(cmd_bin, "cmd", "appops", "set", pkg, "WAKE_LOCK", mode, (char *)NULL);
+        execl(cmd_bin, "cmd", "appops", "set", pkg, op, mode, (char *)NULL);
         _exit(127);
     }
     if (pid > 0) {
@@ -184,7 +136,7 @@ static void run_appops_wakelock(const yz_device_info_t *dev, const char *pkg, co
     }
 }
 
-static void tune_user_app_wakelocks(const yz_device_info_t *dev, const char *mode, yz_apply_stats_t *stats) {
+static void tune_all_package_wakelocks(const yz_device_info_t *dev, const char *mode, yz_apply_stats_t *stats) {
     if ((dev->capabilities & YZ_CAP_APPOPS) == 0) {
         return;
     }
@@ -203,10 +155,11 @@ static void tune_user_app_wakelocks(const yz_device_info_t *dev, const char *mod
         if (sscanf(line, "%255s %lu", pkg, &uid) != 2) {
             continue;
         }
-        if (uid < 10000UL || yz_is_protected_package(pkg)) {
+        if (yz_is_essential_system_package(pkg)) {
             continue;
         }
-        run_appops_wakelock(dev, pkg, mode);
+        run_appops_cmd(dev, pkg, "WAKE_LOCK", mode);
+        run_appops_cmd(dev, pkg, "RUN_IN_BACKGROUND", mode);
         if (stats != NULL) {
             stats->apps_wakelock_tuned++;
         }
@@ -220,14 +173,14 @@ void yz_wakelock_optimize(const yz_device_info_t *dev, const yz_config_t *cfg, y
     }
 
     if ((dev->capabilities & YZ_CAP_WAKEUP_SYSFS) != 0) {
-        audit_kernel_wakeup_sources(dev, cfg, stats);
+        disable_kernel_wakeup_sources(dev, cfg, stats);
     }
-    tune_user_app_wakelocks(dev, "ignore", stats);
+    tune_all_package_wakelocks(dev, "ignore", stats);
 }
 
 void yz_wakelock_restore_all(const yz_device_info_t *dev) {
     if (dev == NULL) {
         return;
     }
-    tune_user_app_wakelocks(dev, "allow", NULL);
+    tune_all_package_wakelocks(dev, "allow", NULL);
 }

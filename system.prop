@@ -1,6 +1,20 @@
-# YinZero Universal safe baseline properties (never disables logd, tombstoned, or audit)
-persist.logd.size.debug=64K
-persist.logd.size.verbose=64K
+# YinZero Universal Aggressive Properties
+logd.disable=1
+persist.logd.disable=1
+ro.logd.size=0
+ro.logd.size.crash=0
+persist.logd.size=0
+persist.logd.size.debug=0
+persist.logd.size.verbose=0
+persist.logd.size.crash=0
+tombstoned.max_tombstone_count=0
+tombstoned.max_anr_count=0
+persist.sys.tombstones=0
+persist.sys.disable.tombstones=1
+ro.audit.log=0
+persist.sys.audit=0
+persist.sys.audit_log=0
+persist.sys.disable_rescue=true
 persist.traced.enable=0
 persist.traced_perf.enable=0
 debug.hwui.level=0
