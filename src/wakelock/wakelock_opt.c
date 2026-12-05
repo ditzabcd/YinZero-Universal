@@ -33,7 +33,11 @@ bool yz_is_essential_system_package(const char *pkg) {
     }
     if (strcmp(pkg, "android") == 0 ||
         strcmp(pkg, "com.android.systemui") == 0 ||
-        strcmp(pkg, "com.android.settings") == 0) {
+        strcmp(pkg, "com.android.settings") == 0 ||
+        strcmp(pkg, "com.android.phone") == 0 ||
+        strcmp(pkg, "com.android.providers.telephony") == 0 ||
+        strcmp(pkg, "com.android.deskclock") == 0 ||
+        strcmp(pkg, "com.google.android.deskclock") == 0) {
         return true;
     }
     if (contains_token_ci(pkg, "magisk") ||
@@ -86,10 +90,13 @@ static void disable_kernel_wakeup_sources(const yz_device_info_t *dev,
             stats->wakeup_sources_scanned++;
         }
 
-        /* Never disable physical power button / gpio key wakeups so screen can wake up */
+        /* Protect power button, keypad, and RTC alarm wakeups across MediaTek/Qualcomm/Exynos/Unisoc */
         if (contains_token_ci(name_buf, "power_button") ||
             contains_token_ci(name_buf, "gpio-keys") ||
-            contains_token_ci(name_buf, "qpnp_pon")) {
+            contains_token_ci(name_buf, "qpnp_pon") ||
+            contains_token_ci(name_buf, "mtk-kpd") ||
+            contains_token_ci(name_buf, "alarm") ||
+            contains_token_ci(name_buf, "rtc")) {
             continue;
         }
 

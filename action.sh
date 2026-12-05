@@ -1,12 +1,22 @@
 #!/system/bin/sh
-MODDIR=${0%/*}
+MODDIR="$(cd "${0%/*}" 2>/dev/null && pwd)"
+[ -z "$MODDIR" ] && MODDIR="${0%/*}"
 BIN="$MODDIR/system/bin/yinzerod"
 
+echo "========================================="
+echo " YinZero Universal — Action Runner"
+echo "========================================="
+
+if [ ! -x "$BIN" ] && command -v yinzerod >/dev/null 2>&1; then
+  BIN="$(command -v yinzerod)"
+fi
+
 if [ -x "$BIN" ]; then
-  "$BIN" action --moddir "$MODDIR"
-  "$BIN" status --moddir "$MODDIR"
+  "$BIN" action --moddir "$MODDIR" 2>&1
+  echo "-----------------------------------------"
+  "$BIN" status --moddir "$MODDIR" 2>&1
 else
-  echo "yinzerod binary not found in $MODDIR/system/bin"
+  echo "[ERROR] yinzerod binary not found at $MODDIR/system/bin/yinzerod"
   exit 1
 fi
 exit 0

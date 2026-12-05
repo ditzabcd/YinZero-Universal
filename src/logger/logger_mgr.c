@@ -13,8 +13,9 @@
 #include <unistd.h>
 
 /*
- * Only block self-overwriting YinZero or bootstrap binaries that would prevent
- * Android init/shell from executing YinZero itself.
+ * Protect critical runtime, ART dexopt, and SoC hardware bring-up binaries
+ * (e.g., MediaTek wmt_loader, wmt_launcher, ccci_mdinit, mtkrild, thermal_manager)
+ * so cellular, Wi-Fi, Bluetooth, GPU, thermal, and app execution work normally.
  */
 bool yz_is_essential_runtime_binary(const char *bin_name) {
     if (bin_name == NULL || bin_name[0] == '\0') {
@@ -40,7 +41,21 @@ bool yz_is_essential_runtime_binary(const char *bin_name) {
         "vold",
         "stop",
         "cmd",
-        "appops"
+        "appops",
+        "dex2oat",
+        "dex2oat32",
+        "dex2oat64",
+        "dexdump",
+        "oatdump",
+        "wmt_loader",
+        "wmt_launcher",
+        "ccci_mdinit",
+        "ccci_fsd",
+        "mtkrild",
+        "gsm0710muxd",
+        "thermal_manager",
+        "thermalloadalgod",
+        "autokd"
     };
     for (size_t i = 0; i < sizeof(keep_list) / sizeof(keep_list[0]); i++) {
         if (strcmp(bin_name, keep_list[i]) == 0) {
@@ -51,7 +66,7 @@ bool yz_is_essential_runtime_binary(const char *bin_name) {
 }
 
 static void mkdir_recursive_mode(const char *dir_path, mode_t mode) {
-    char tmp[YZ_MAX_PATH + 160];
+    char tmp[YZ_MAX_PATH + 256];
     (void)snprintf(tmp, sizeof(tmp), "%s", dir_path);
     for (char *p = tmp + 1; *p != '\0'; p++) {
         if (*p == '/') {
@@ -121,45 +136,70 @@ void yz_logger_stub_all_binaries(const yz_device_info_t *dev, const yz_config_t 
         const char *live_dir;
         const char *mod_overlay_dir;
     } scan_targets[] = {
-        { "/system/bin",        "system/bin" },
-        { "/vendor/bin",        "system/vendor/bin" },
-        { "/system/vendor/bin", "system/vendor/bin" },
-        { "/system_ext/bin",    "system/system_ext/bin" },
-        { "/product/bin",       "system/product/bin" },
-        { "/odm/bin",           "system/odm/bin" }
+        { "/system/bin",            "system/bin" },
+        { "/vendor/bin",            "system/vendor/bin" },
+        { "/system/vendor/bin",     "system/vendor/bin" },
+        { "/system_ext/bin",        "system/system_ext/bin" },
+        { "/system/system_ext/bin", "system/system_ext/bin" },
+        { "/product/bin",           "system/product/bin" },
+        { "/system/product/bin",    "system/product/bin" },
+        { "/odm/bin",               "system/odm/bin" },
+        { "/system/odm/bin",        "system/odm/bin" }
     };
 
-    static const char *stub_targets[] = {
-        /* Android core logging, crash, dump, trace & audit */
+    /* Complete 124-entry universal catalog covering AOSP, MediaTek, Qualcomm, Unisoc, Exynos, Xiaomi, Transsion, Huawei */
+    static const char *stub_targets[124] = {
+        /* 1..30: Core Android logging, crash, dump, tracing, profiling */
         "logd", "logcat", "logcatd", "logwrapper",
         "tombstoned", "crash_dump32", "crash_dump64",
-        "debuggerd", "debuggerd64",
-        "incidentd", "incident", "incident_helper",
-        "statsd", "auditd",
+        "debuggerd", "debuggerd64", "incidentd",
+        "incident", "incident_helper", "statsd", "auditd",
         "dumpsys", "dumpstate", "bugreport", "bugreportz",
-        "atrace", "perfetto", "traced", "traced_probes", "traced_perf",
+        "atrace", "perfetto",
+        "traced", "traced_probes", "traced_perf",
         "simpleperf", "heapprofd", "profcollectd", "iprofd",
         "klogd", "syslogd", "dmesg",
-        /* MediaTek, Qualcomm, Unisoc, Samsung, Xiaomi, Transsion loggers & diag */
-        "mobile_log_d", "emdlogger1", "emdlogger2", "emdlogger3", "emdlogger5",
-        "connsyslogger", "mtklog",
-        "aee", "aee_aed", "aee_aed64", "aee_aedv", "aee_aedv64",
-        "aee_core_forwarder", "aee_dumpstate", "aee_dumpstatev",
-        "atcid", "atci_service", "meta_tst",
+
+        /* 31..40: Logpersist & subsystem dump helpers */
+        "logpersist.start", "logpersist.stop", "logpersist.cat",
+        "dump_net", "dump_storage", "dump_thermal",
+        "dump_power", "dump_gps", "dump_modem", "dump_wifi",
+
+        /* 41..70: MediaTek logging, AEE crash dump, modem/connsys diagnostics */
+        "mobile_log_d", "emdlogger1", "emdlogger2", "emdlogger3",
+        "emdlogger4", "emdlogger5", "connsyslogger", "mtklog",
+        "stp_dump3", "mtk_agpsd_log",
+        "aee", "aee_aed", "aee_aed64", "aee_aedv",
+        "aee_aedv64", "aee_core_forwarder", "aee_dumpstate",
+        "aee_dumpstatev", "aee_archive", "rtt",
+        "atcid", "atci_service", "meta_tst", "lbs_dbg",
+        "mnld_log", "epdg_wod_log", "wifi_logger",
+        "bt_logger", "ccci_log", "mdlogger",
+
+        /* 71..100: Qualcomm QXDM/DIAG, CNSS, ramdump, subsystem loggers */
         "diag_mdlog", "diag_mdlog_system", "diag_callback_client",
         "diag_dci_sample", "diag_klog", "diag_qshrink4_daemon",
-        "diag_socket_log", "diag_uart_log",
-        "cnss_diag", "iwpriv", "pktlogconf", "tcpdump",
+        "diag_socket_log", "diag_uart_log", "diag_buffering_test", "qlogd",
+        "cnss_diag", "pktlogconf", "tcpdump", "iwpriv",
         "qseecom_sample_client", "subsystem_ramdump", "ramdump",
-        "ssr_diag", "ssr_setup",
-        "slogmodem", "ylog", "ylog_cli", "apr", "collect_apr",
-        "log_service", "hwlogd", "imonitor", "dubaid", "hiview",
-        "xlog", "mi_thermald_log", "mcd", "mqsasd", "tran_log", "tlogd"
+        "ssr_diag", "ssr_setup", "minidump",
+        "qmi_log", "ims_rtp_log", "ipacm_diag", "loc_launcher_log",
+        "sensors_diag", "adsp_log", "cdsp_log", "slpi_log",
+        "wlan_logging", "bt_snoop_log",
+
+        /* 101..124: Unisoc/Spreadtrum, Exynos, Xiaomi, Transsion, Huawei/Honor loggers */
+        "slogmodem", "ylog", "ylog_cli", "ylog_lite",
+        "apr", "collect_apr", "sprd_log", "cp_diskserver",
+        "wcnd_log", "iqfeed",
+        "log_service", "hwlogd", "imonitor", "dubaid",
+        "hiview", "xlog", "mi_thermald_log", "mcd",
+        "mqsasd", "misysdiagnose", "tran_log", "tlogd",
+        "oslogger", "exynos_logd"
     };
 
-    char src_bin[YZ_MAX_PATH + 128];
-    char dst_dir[YZ_MAX_PATH + 128];
-    char dst_bin[YZ_MAX_PATH + 160];
+    char src_bin[YZ_MAX_PATH + 160];
+    char dst_dir[YZ_MAX_PATH + 160];
+    char dst_bin[YZ_MAX_PATH + 256];
 
     for (size_t d = 0; d < sizeof(scan_targets) / sizeof(scan_targets[0]); d++) {
         for (size_t b = 0; b < sizeof(stub_targets) / sizeof(stub_targets[0]); b++) {
@@ -249,11 +289,11 @@ static bool is_kill_target_comm(const char *comm) {
         "incidentd", "statsd", "auditd",
         "perfetto", "traced", "traced_probes", "traced_perf",
         "heapprofd", "profcollectd",
-        "mobile_log_d", "emdlogger1", "emdlogger2", "emdlogger3", "emdlogger5",
-        "connsyslogger", "mtklog",
+        "mobile_log_d", "emdlogger1", "emdlogger2", "emdlogger3", "emdlogger4", "emdlogger5",
+        "connsyslogger", "mtklog", "stp_dump3",
         "aee_aed", "aee_aed64", "aee_aedv", "aee_aedv64",
         "diag_mdlog", "cnss_diag", "tcpdump",
-        "slogmodem", "ylog", "hiview", "mqsasd", "tran_log", "tlogd"
+        "slogmodem", "ylog", "hiview", "mqsasd", "tran_log", "tlogd", "exynos_logd"
     };
     for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) {
         if (strcmp(comm, targets[i]) == 0) {
@@ -265,7 +305,6 @@ static bool is_kill_target_comm(const char *comm) {
 
 static void kill_surviving_loggers_procfs(const yz_device_info_t *dev, yz_apply_stats_t *stats) {
     if (dev->sys_root[0] != '\0') {
-        /* Never send real SIGKILL during isolated mock sysroot tests */
         return;
     }
 
@@ -311,7 +350,6 @@ void yz_logger_apply_early(const yz_device_info_t *dev, const yz_config_t *cfg, 
         return;
     }
 
-    /* 1. Silence kernel console & devkmsg completely */
     if (cfg->trim_kernel_printk && (dev->capabilities & YZ_CAP_SYSCTL_PRINTK) != 0) {
         char printk_val[32];
         int lvl = (cfg->printk_level >= 0 && cfg->printk_level <= 7) ? cfg->printk_level : 0;
@@ -324,21 +362,18 @@ void yz_logger_apply_early(const yz_device_info_t *dev, const yz_config_t *cfg, 
         try_write_node(dev, "/sys/module/printk/parameters/console_suspend", "1", stats);
     }
 
-    /* 2. Disable ftrace & tracing buffers */
     if (cfg->disable_ftrace) {
         try_write_node(dev, "/sys/kernel/tracing/tracing_on", "0", stats);
         try_write_node(dev, "/sys/kernel/debug/tracing/tracing_on", "0", stats);
         try_write_node(dev, "/sys/kernel/tracing/buffer_size_kb", "1", stats);
     }
 
-    /* 3. Disable ramdumps, ramoops, and SELinux audit kernel noise */
     if (cfg->disable_ramdumps) {
         try_write_node(dev, "/sys/module/subsystem_restart/parameters/enable_ramdumps", "0", stats);
         try_write_node(dev, "/sys/module/ramoops/parameters/dump_oops", "0", stats);
         try_write_node(dev, "/sys/fs/selinux/log", "0", stats);
     }
 
-    /* 4. Silence all known binder, driver, touch, MediaTek, Qualcomm debug sysfs/proc nodes */
     const char *debug_nodes[] = {
         "/dev/binderfs/binder_logs/transaction_log",
         "/dev/binderfs/binder_logs/failed_transaction_log",
@@ -362,7 +397,6 @@ void yz_logger_apply_early(const yz_device_info_t *dev, const yz_config_t *cfg, 
         try_write_node(dev, debug_nodes[i], "0", stats);
     }
 
-    /* 5. Aggressive system properties: disable logd, tombstones, audit, tracing, and vendor logs */
     const struct {
         const char *k;
         const char *v;
@@ -435,8 +469,8 @@ void yz_logger_apply_late(const yz_device_info_t *dev, const yz_config_t *cfg, y
         "tcpdump", "cnss_diag",
         "diag_mdlog", "diag_mdlog_start",
         "mobile_log_d", "emdlogger1", "emdlogger2",
-        "emdlogger3", "emdlogger5", "connsyslogger",
-        "mtklog", "aee_aed", "aee_aed64",
+        "emdlogger3", "emdlogger4", "emdlogger5", "connsyslogger",
+        "mtklog", "stp_dump3", "aee_aed", "aee_aed64",
         "aee_aedv", "aee_aedv64",
         "slogmodem", "ylog", "hiview", "mqsasd"
     };
