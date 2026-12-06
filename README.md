@@ -1,70 +1,56 @@
 # YinZero Universal
 
-YinZero Universal is a native C11 Android root module (`yinzerod`) designed to reduce unnecessary kernel and userland debug logging and curb third-party background wakelocks without breaking Android crash diagnostics, security auditing, thermal management, or system stability.
+Native C11 Android root module (`yinzerod`) that replaces system and vendor logging/tracing daemons with valid ELF stubs, silences kernel/userland debug output, and restricts background wakelocks.
 
-Unlike legacy log-killer scripts that overwrite system binaries with empty files or forcibly kill `logd` and `tombstoned`, YinZero Universal probes device capabilities at runtime and applies scoped, reversible optimizations across Android versions, SoC vendors, and root environments.
-
----
-
-## Core Capabilities & System Architecture
-
-### 1. Runtime Hardware & Capability Detection (`src/detect/device_detect.c`)
-At startup, `yinzerod` inspects the running environment instead of relying on hardcoded device or vendor assumptions:
-- **OS & Kernel:** Reads Android SDK level, release string, `uname()` kernel `major.minor.patch`, and CPU ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`).
-- **SoC Classification:** Detects Qualcomm, MediaTek, Exynos, Unisoc, Google Tensor, HiSilicon Kirin, or Generic/AOSP platforms via `ro.board.platform`, `ro.hardware`, and `ro.soc.manufacturer`.
-- **Root & Mount Environment:** Identifies Magisk, KernelSU, or APatch, resolves available `resetprop` binaries, and probes write/read permissions on `/proc` and `/sys` nodes before issuing any writes. Unavailable nodes are skipped cleanly.
-
-### 2. Non-Destructive Logger Optimizer (`src/logger/logger_mgr.c`)
-YinZero trims noisy debug output while explicitly protecting core diagnostic subsystems:
-- **Kernel Console & Tracing:** Sets `/proc/sys/kernel/printk` console threshold to `4` (`KERN_WARNING`) with ratelimiting enabled, disables `ftrace` (`tracing_on=0`) when present, and turns off heavy ramdump parameters without removing kernel panic reporting.
-- **Ring Buffer Tuning:** Caps `persist.logd.size.debug` and `persist.logd.size.verbose` to `64K` and disables verbose HAL/surfaceflinger/camera/BT snoop debug flags.
-- **Vendor-Scoped Suppression:** Stops optional vendor diagnostic daemons (`mobile_log_d`, `emdlogger*`, `connsyslogger`, `diag_mdlog`, `cnss_diag`, `slogmodem`, `ylog`, `tcpdump`) only when their init definitions exist on the device.
-- **Strict Protection List:** Never stops, kills, or disables `logd`, `logcatd`, `tombstoned`, `crash_dump32`, `crash_dump64`, `debuggerd`, `debuggerd64`, `incidentd`, `statsd`, `auditd`, or `thermal-engine`.
-
-### 3. Protected Wakelock Optimizer (`src/wakelock/wakelock_opt.c`)
-- **Kernel Wakeup Audit:** Scans `/sys/class/wakeup/wakeup*` to log non-critical wakeup sources exceeding `wakelock_threshold_ms` (default `60000` ms) while ignoring protected hardware domains (`alarm`, `rtc`, `timerfd`, `modem`, `ril`, `qmi`, `ccci`, `charger`, `battery`, `usb`, `thermal`, `tsens`, `PowerManager`, `suspend`, `gpio`, `key`).
-- **Scoped User AppOps:** Reads `/data/system/packages.list` and applies `cmd appops set <pkg> WAKE_LOCK ignore` strictly to third-party packages (`UID >= 10000`). Core Android packages, dialer, messaging, clock/alarm apps, GMS, and root managers are excluded.
-- **Clean Reversal:** Running `uninstall` restores `WAKE_LOCK allow` for tuned user packages.
-
-### 4. Metamodule Compatibility & Bootloop Guard (`src/meta/metamodule.c`, `src/core/config.c`)
-- **Mount Delegation:** Does not declare `metamodule=1` or execute conflicting manual `mount(2)` calls. Detects `/data/adb/metamodule` (KernelSU/APatch) or Magisk Magic Mount and manages `skip_mount` automatically when no `/system` overlay files are staged.
-- **Atomic Config & Recovery:** Stores settings in `/data/adb/yinzero/yinzero.conf` via atomic temp-file rename with automatic fallback to `yinzero.conf.bak` if corruption or out-of-range values are detected.
-- **Bootloop Guard:** Records `/proc/sys/kernel/random/boot_id` during `post-fs-data` and clears the marker once `service` completes after `sys.boot_completed=1`. If a reboot occurs before `service` finishes, the next `post-fs-data` pass creates `$MODDIR/disable` automatically.
+Instead of replacing binaries with `0-byte` dummy files (which trigger `Exec format error` in Android `init`), YinZero dynamically copies a compiled C11 ELF stub (`yinzero-stub`) over existing logging targets in the module overlay while keeping core Android runtime and SoC hardware bring-up binaries intact.
 
 ---
 
-## Repository Structure
+## How It Works
+
+### 1. Dynamic ELF Stubbing (`src/logger/logger_mgr.c`)
+During installation (`customize`) and early boot (`post-fs-data`), `yinzerod` scans `/system/bin`, `/vendor/bin`, `/system_ext/bin`, `/product/bin`, and `/odm/bin` against a 124-entry target list and stages `yinzero-stub` (an ELF executable that exits `0` immediately) into `$MODDIR/system/...`:
+- **Android Logging & Crash Daemons:** `logd`, `logcat`, `logcatd`, `logwrapper`, `tombstoned`, `crash_dump32`, `crash_dump64`, `debuggerd`, `debuggerd64`, `incidentd`, `statsd`, `auditd`, `dumpsys`, `dumpstate`, `bugreport`, `bugreportz`.
+- **Tracing & Profiling:** `atrace`, `perfetto`, `traced`, `traced_probes`, `traced_perf`, `simpleperf`, `heapprofd`, `profcollectd`, `iprofd`, `klogd`, `syslogd`, `dmesg`.
+- **Vendor Diagnostics:** MediaTek (`mobile_log_d`, `emdlogger1..5`, `connsyslogger`, `mtklog`, `aee_aed*`, `stp_dump3`, `atcid`), Qualcomm (`diag_mdlog*`, `cnss_diag`, `tcpdump`, `pktlogconf`, `subsystem_ramdump`, `ssr_diag`), Unisoc (`slogmodem`, `ylog*`, `apr`), Samsung (`exynos_logd`), Xiaomi (`mqsasd`, `mcd`, `misysdiagnose`), Transsion (`tran_log`, `tlogd`), and Huawei (`hiview`, `hwlogd`, `dubaid`).
+- **Protected Runtime & SoC Binaries:** Never overwrites `sh`, `toybox`, `toolbox`, `linker*`, `init`, `app_process*`, `servicemanager`, `zygote*`, `vold`, `stop`, `cmd`, `appops`, `dex2oat*`, `dexdump`, `oatdump`, or SoC bring-up daemons (`wmt_loader`, `wmt_launcher`, `ccci_mdinit`, `ccci_fsd`, `mtkrild`, `gsm0710muxd`, `thermal_manager`, `thermalloadalgod`, `autokd`).
+
+### 2. Kernel, Property & Process Silencer (`src/logger/logger_mgr.c`, `system.prop`)
+- **Kernel & Sysfs:** Sets `/proc/sys/kernel/printk` to `0 0 0 0`, disables `printk_devkmsg`, turns off `ftrace` (`tracing_on=0`), disables subsystem `ramdumps`/`ramoops`, and silences binder, GPU (`kgsl`), and MediaTek (`mtk_printk_ctrl`, `ccci`) debug nodes when present.
+- **Properties:** Applies `logd.disable=1`, `ro.logd.size=0`, `tombstoned.max_tombstone_count=0`, `ro.audit.log=0`, `persist.traced.enable=0`, and vendor log flags via `resetprop`.
+- **Daemon Termination:** Calls `/system/bin/stop` on logging services and scans `/proc/[pid]/comm` to send `SIGKILL` to surviving logger processes without shell `killall` dependencies.
+
+### 3. Wakelock & Background Restriction (`src/wakelock/wakelock_opt.c`)
+- **Kernel Wakeup Sources:** Writes `disabled` to `/sys/class/wakeup/wakeup*/device/power/wakeup` while excluding physical wake keys and alarms (`power_button`, `gpio-keys`, `qpnp_pon`, `mtk-kpd`, `alarm`, `rtc`).
+- **AppOps Restriction:** Reads `/data/system/packages.list` and sets `WAKE_LOCK` and `RUN_IN_BACKGROUND` to `ignore` via `cmd appops` (excluding `android`, `com.android.systemui`, `com.android.settings`, phone/telephony, clock/alarm, and root managers). Restores `allow` on `uninstall`.
+
+### 4. Metamodule Auto-Detection & Bootloop Guard (`src/meta/metamodule.c`, `src/core/config.c`)
+- **Metamodule Check:** Detects active mount backends across KernelSU, APatch, and Magisk (`OverlayFS`, `Magic Mount`, `VFS / SUSFS`, `Bind Mount`). Automatically aborts installation if KernelSU or APatch is running without an active metamodule.
+- **Config Recovery:** Stores settings in `/data/adb/yinzero/yinzero.conf` using atomic temp-file renames with automatic fallback to `yinzero.conf.bak`.
+- **Bootloop Guard:** Writes `/proc/sys/kernel/random/boot_id` to `/data/adb/yinzero/.boot_guard` during `post-fs-data` and removes it once `service` completes after boot. If a reboot happens before `service` finishes, the next boot creates `$MODDIR/disable` automatically.
+
+---
+
+## Layout
 
 ```text
-.
-├── include/
-│   └── yinzero.h                 # Shared types, status codes, capability flags, and APIs
+├── include/yinzero.h              # Shared structs, capability flags, prototypes
 ├── src/
-│   ├── main.c                    # CLI entry point (customize, post-fs-data, service, action, status, uninstall)
-│   ├── core/
-│   │   ├── config.c              # Strict parser, atomic writer, .bak recovery, and boot_id guard
-│   │   └── log.c                 # Rotating logger (/data/adb/yinzero/yinzero.log) and path resolver
-│   ├── detect/
-│   │   └── device_detect.c       # SDK, kernel, ABI, SoC vendor, root manager, and sysfs probing
-│   ├── meta/
-│   │   └── metamodule.c          # KernelSU/APatch metamodule and Magisk mount delegation
-│   ├── logger/
-│   │   └── logger_mgr.c          # Protected service/property filter and kernel/userland log tuner
-│   ├── wakelock/
-│   │   └── wakelock_opt.c        # /sys/class/wakeup auditor and UID >= 10000 appops manager
-│   ├── custom/
-│   │   └── customizer.c          # Stale vendor log cleaner, AOSP font helper, and uninstaller
-│   └── stub/
-│       └── stub_main.c           # Valid ELF replacement stub binary (yinzero-stub)
-├── tests/
-│   └── test_yinzero.c            # Unit and mock Android rootfs lifecycle test suite
-├── .github/workflows/
-│   └── build.yml                 # Automated static analysis, NDK build, release, and Telegram notifier
-├── Makefile                      # Host test, Clang static analyzer, and multi-ABI NDK build rules
-├── module.prop                   # Module metadata
-├── system.prop                   # Safe baseline read-only/debug property overrides
-├── customize.sh                  # ABI selector and binary installer wrapper
-├── post-fs-data.sh               # Early boot wrapper -> yinzerod post-fs-data
-├── service.sh                    # Post-boot wrapper -> yinzerod service
-├── action.sh                     # Manager Action button -> yinzerod action & status
-└── uninstall.sh                  # Cleanup wrapper -> yinzerod uninstall
+│   ├── main.c                     # CLI entry point & unbuffered status/action output
+│   ├── core/config.c              # Atomic config parser/writer, .bak recovery, boot_id guard
+│   ├── core/log.c                 # Rotating logger (/data/adb/yinzero/yinzero.log)
+│   ├── detect/device_detect.c     # SDK, kernel, ABI, SoC, root manager & sysfs probing
+│   ├── meta/metamodule.c          # Metamodule backend detection & preflight validation
+│   ├── logger/logger_mgr.c        # 124-target ELF stubber, sysfs/prop silencer, /proc killer
+│   ├── wakelock/wakelock_opt.c    # /sys/class/wakeup & appops WAKE_LOCK/RUN_IN_BACKGROUND
+│   ├── custom/customizer.c        # Stale vendor log cleaner, font sync, uninstaller
+│   └── stub/stub_main.c           # Minimal C11 ELF stub (exits 0)
+├── tests/test_yinzero.c           # Host unit & mock rootfs lifecycle tests
+├── Makefile                       # Host tests, Clang static analyzer, NDK multi-ABI build
+├── module.prop                    # Module metadata
+├── system.prop                    # Baseline property overrides
+├── customize.sh                   # Metamodule preflight check, ABI selector, ELF stub trigger
+├── post-fs-data.sh                # Early boot stage -> yinzerod post-fs-data
+├── service.sh                     # Post-boot stage -> yinzerod service
+├── action.sh                      # Manager Action button -> yinzerod action & status
+└── uninstall.sh                   # AppOps restore & cleanup -> yinzerod uninstall
