@@ -1,5 +1,4 @@
-VER_NAME ?= v8.0.0
-VER_CODE ?= 80
+VER_NAME ?= v8.0.1
 
 CORE_SRCS := \
 	src/core/log.c \

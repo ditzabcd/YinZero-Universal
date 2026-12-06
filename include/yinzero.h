@@ -60,8 +60,7 @@ enum {
     YZ_CAP_BINDER_LOGS      = (1u << 3),
     YZ_CAP_RESETPROP        = (1u << 4),
     YZ_CAP_APPOPS           = (1u << 5),
-    YZ_CAP_WAKEUP_SYSFS     = (1u << 6),
-    YZ_CAP_SELINUX_ENFORCE  = (1u << 7)
+    YZ_CAP_WAKEUP_SYSFS     = (1u << 6)
 };
 
 typedef struct {
@@ -90,18 +89,14 @@ typedef struct {
     int enabled;
     int aggressive_mode;
     int stub_binaries;
-    int reduce_verbose_logs;
     int preserve_crash_logs;
     int trim_kernel_printk;
     int printk_level;
     int disable_ftrace;
-    int disable_vendor_diag;
     int disable_ramdumps;
     int wakelock_opt;
     int wakelock_threshold_ms;
     int clean_stale_logs;
-    int font_override;
-    int boot_stabilize_sec;
 } yz_config_t;
 
 typedef struct {
@@ -160,8 +155,7 @@ void yz_wakelock_optimize(const yz_device_info_t *dev, const yz_config_t *cfg, y
 void yz_wakelock_restore_all(const yz_device_info_t *dev);
 
 /* Native customizer & uninstaller */
-void yz_customizer_run(const yz_device_info_t *dev, const yz_config_t *cfg,
-                       const char *moddir, yz_apply_stats_t *stats);
+void yz_customizer_run(const yz_device_info_t *dev, const yz_config_t *cfg, yz_apply_stats_t *stats);
 void yz_uninstall_cleanup(const yz_device_info_t *dev, const char *data_dir);
 
 #ifdef __cplusplus

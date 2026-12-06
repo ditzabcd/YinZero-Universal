@@ -13,7 +13,7 @@ on:
           - minor
           - major
       release_notes:
-        description: 'Release notes (kosongkan untuk memakai git log)'
+        description: 'Release notes (leave empty to use git log)'
         required: false
         default: ''
         type: string
@@ -39,6 +39,17 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: true
+
+      - name: Notify build started
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          [ -n "$TELEGRAM_BOT_TOKEN" ] || exit 0
+          curl -sS --max-time 20 -o /dev/null -X POST \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            -d "chat_id=${TELEGRAM_CHANNEL}" \
+            --data-urlencode "text=YinZero Universal build started: ${GITHUB_REF_NAME} @ ${GITHUB_SHA:0:7} - ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            || echo "Telegram start notification failed (non-fatal)."
 
       - name: Bump version
         id: ver
@@ -89,7 +100,7 @@ jobs:
         run: |
           PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
           if [ -n "$PREV_TAG" ]; then
-            git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s (%h)" | grep -v '^-'$ > /tmp/raw_commits.txt || true
+            git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s (%h)" > /tmp/raw_commits.txt || true
           else
             git log -n 10 --no-merges --pretty=format:"- %s (%h)" > /tmp/raw_commits.txt || true
           fi
@@ -130,7 +141,7 @@ jobs:
       - name: Cross-compile & package
         id: pkg
         run: |
-          make package VER_NAME="${{ steps.ver.outputs.new_ver }}" VER_CODE="${{ steps.ver.outputs.new_code }}"
+          make package VER_NAME="${{ steps.ver.outputs.new_ver }}"
           ZIP_FILE="dist/YinZero-Universal-${{ steps.ver.outputs.new_ver }}.zip"
           SHA256_VAL=$(sha256sum "$ZIP_FILE" | awk '{print $1}')
           echo "sha256=${SHA256_VAL}" >> "$GITHUB_OUTPUT"
@@ -216,6 +227,12 @@ jobs:
                   f"<a href=\"{dl_url}\">Download ZIP</a> | "
                   f"<a href=\"{run_url}\">Build Log</a>"
               )
+          elif status == "cancelled":
+              text = (
+                  f"<b>YinZero Universal Build Cancelled</b>\n"
+                  f"Branch: <code>{html.escape(ref)}</code> | Commit: <code>{html.escape(sha)}</code>\n"
+                  f"<a href=\"{run_url}\">Build Log</a>"
+              )
           else:
               text = (
                   f"<b>YinZero Universal Build Failed</b>\n"
@@ -232,6 +249,9 @@ jobs:
           }).encode("utf-8")
 
           req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-          with urllib.request.urlopen(req, timeout=25) as resp:
-              print("Telegram notified:", resp.status)
+          try:
+              with urllib.request.urlopen(req, timeout=25) as resp:
+                  print("Telegram notified:", resp.status)
+          except Exception as exc:
+              print(f"Telegram notification failed (non-fatal): {exc}")
           PY

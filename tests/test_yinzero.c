@@ -45,9 +45,14 @@ static void test_config_validation_and_recovery(void) {
     assert(yz_config_save_atomic(conf, &cfg) == YZ_OK);
     assert(yz_config_save_atomic(bak, &cfg) == YZ_OK);
 
-    write_text(conf, "printk_level=999\ncorrupted_entry\n");
+    write_text(conf, "printk_level=4294967297\n");
 
     yz_config_t recovered;
+    assert(yz_config_load_with_recovery(conf, bak, &recovered) == YZ_OK);
+    assert(recovered.printk_level == 0); /* out-of-int-range value rejected, backup used */
+
+    write_text(conf, "printk_level=999\ncorrupted_entry\n");
+
     assert(yz_config_load_with_recovery(conf, bak, &recovered) == YZ_OK);
     assert(recovered.aggressive_mode == 1);
     assert(recovered.stub_binaries == 1);

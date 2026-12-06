@@ -13,10 +13,11 @@ fi
 
 if [ -x "$BIN" ]; then
   "$BIN" action --moddir "$MODDIR" 2>&1
+  rc=$?
   echo "-----------------------------------------"
   "$BIN" status --moddir "$MODDIR" 2>&1
+  exit "$rc"
 else
   echo "[ERROR] yinzerod binary not found at $MODDIR/system/bin/yinzerod"
   exit 1
 fi
-exit 0

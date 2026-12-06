@@ -213,6 +213,7 @@ void yz_detect_device(const char *sys_root, yz_device_info_t *info) {
     }
 
     struct utsname uts;
+    memset(&uts, 0, sizeof(uts));
     if (uname(&uts) == 0) {
         (void)snprintf(info->kernel_release, sizeof(info->kernel_release), "%s", uts.release);
         (void)sscanf(uts.release, "%d.%d.%d",
@@ -278,17 +279,6 @@ void yz_detect_device(const char *sys_root, yz_device_info_t *info) {
     if (path_exists_rel(info->sys_root, "/sys/class/wakeup", F_OK) ||
         path_exists_rel(info->sys_root, "/sys/kernel/debug/wakeup_sources", R_OK)) {
         info->capabilities |= YZ_CAP_WAKEUP_SYSFS;
-    }
-
-    char sel_path[YZ_MAX_PATH];
-    yz_resolve_path(info->sys_root, "/sys/fs/selinux/enforce", sel_path, sizeof(sel_path));
-    FILE *sfp = fopen(sel_path, "r");
-    if (sfp != NULL) {
-        int ch = fgetc(sfp);
-        if (ch == '1') {
-            info->capabilities |= YZ_CAP_SELINUX_ENFORCE;
-        }
-        fclose(sfp);
     }
 }
 

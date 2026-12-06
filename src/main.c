@@ -1,5 +1,6 @@
 #include "yinzero.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,21 +88,23 @@ static size_t count_staged_stubs(const char *moddir) {
     char dir_path[YZ_MAX_PATH + 128];
     for (size_t i = 0; i < sizeof(sub_dirs) / sizeof(sub_dirs[0]); i++) {
         (void)snprintf(dir_path, sizeof(dir_path), "%s/%s", moddir, sub_dirs[i]);
-        if (access(dir_path, F_OK) == 0) {
-            /* Count regular files excluding yinzerod itself */
-            char cmd_check[YZ_MAX_PATH + 160];
-            (void)snprintf(cmd_check, sizeof(cmd_check), "%s/yinzerod", dir_path);
-            bool has_daemon = (access(cmd_check, F_OK) == 0);
-            /* Walk directory using POSIX opendir */
-            FILE *fp = NULL;
-            (void)fp;
-            /* Direct directory count */
+        DIR *d = opendir(dir_path);
+        if (d == NULL) {
+            continue;
+        }
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL) {
+            if (ent->d_name[0] == '.' || strcmp(ent->d_name, "yinzerod") == 0) {
+                continue;
+            }
+            char path[YZ_MAX_PATH + 512];
             struct stat st;
-            if (stat(dir_path, &st) == 0 && S_ISDIR(st.st_mode)) {
-                /* Count via helper */
-                (void)has_daemon;
+            (void)snprintf(path, sizeof(path), "%s/%s", dir_path, ent->d_name);
+            if (lstat(path, &st) == 0 && S_ISREG(st.st_mode)) {
+                count++;
             }
         }
+        closedir(d);
     }
     return count;
 }
@@ -188,10 +191,7 @@ int main(int argc, char **argv) {
     (void)yz_config_load_with_recovery(conf_path, bak_path, &cfg);
 
     if (strcmp(cmd, "status") == 0) {
-        yz_apply_stats_t st_tmp;
-        memset(&st_tmp, 0, sizeof(st_tmp));
-        yz_logger_stub_all_binaries(&dev, &cfg, moddir, &st_tmp);
-        print_device_summary(&dev, &cfg, st_tmp.binaries_stubbed);
+        print_device_summary(&dev, &cfg, count_staged_stubs(moddir));
         yz_log_close();
         return 0;
     }
@@ -261,7 +261,7 @@ int main(int argc, char **argv) {
         yz_wakelock_optimize(&dev, &cfg, &stats);
 
         if (is_action) printf("[4/4] Cleaning stale vendor logs...\n");
-        yz_customizer_run(&dev, &cfg, moddir, &stats);
+        yz_customizer_run(&dev, &cfg, &stats);
 
         if (!is_action) {
             yz_boot_guard_disarm(guard_path);
@@ -277,7 +277,6 @@ int main(int argc, char **argv) {
                    stats.services_stopped, stats.processes_killed,
                    stats.wakeup_disabled, stats.apps_wakelock_tuned, stats.paths_cleaned);
         }
-        (void)count_staged_stubs;
         yz_log_close();
         return 0;
     }

@@ -356,8 +356,6 @@ void yz_logger_apply_early(const yz_device_info_t *dev, const yz_config_t *cfg, 
         (void)snprintf(printk_val, sizeof(printk_val), "%d 0 0 0", lvl);
         try_write_node(dev, "/proc/sys/kernel/printk", printk_val, stats);
         try_write_node(dev, "/proc/sys/kernel/printk_devkmsg", "off", stats);
-        try_write_node(dev, "/proc/sys/kernel/printk_ratelimit", "0", stats);
-        try_write_node(dev, "/proc/sys/kernel/printk_ratelimit_burst", "0", stats);
         try_write_node(dev, "/sys/module/printk/parameters/ignore_loglevel", "0", stats);
         try_write_node(dev, "/sys/module/printk/parameters/console_suspend", "1", stats);
     }
@@ -371,7 +369,6 @@ void yz_logger_apply_early(const yz_device_info_t *dev, const yz_config_t *cfg, 
     if (cfg->disable_ramdumps) {
         try_write_node(dev, "/sys/module/subsystem_restart/parameters/enable_ramdumps", "0", stats);
         try_write_node(dev, "/sys/module/ramoops/parameters/dump_oops", "0", stats);
-        try_write_node(dev, "/sys/fs/selinux/log", "0", stats);
     }
 
     const char *debug_nodes[] = {

@@ -36,68 +36,7 @@ static void clean_dir_contents(const char *dir_path, yz_apply_stats_t *stats) {
     closedir(d);
 }
 
-static bool copy_file_binary(const char *src, const char *dst) {
-    FILE *in = fopen(src, "rb");
-    if (in == NULL) {
-        return false;
-    }
-    FILE *out = fopen(dst, "wb");
-    if (out == NULL) {
-        fclose(in);
-        return false;
-    }
-    char buf[8192];
-    size_t n;
-    bool ok = true;
-    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
-        if (fwrite(buf, 1, n, out) != n) {
-            ok = false;
-            break;
-        }
-    }
-    fclose(in);
-    if (fclose(out) != 0) {
-        ok = false;
-    }
-    return ok;
-}
-
-static void apply_universal_fonts(const char *sys_root, const char *moddir) {
-    if (moddir == NULL || moddir[0] == '\0') {
-        return;
-    }
-    char src_ttf[YZ_MAX_PATH];
-    (void)snprintf(src_ttf, sizeof(src_ttf), "%s/system/fonts/Roboto-Regular.ttf", moddir);
-    struct stat st;
-    if (stat(src_ttf, &st) != 0 || st.st_size <= 0) {
-        return;
-    }
-
-    const char *aosp_targets[] = {
-        "RobotoFlex-Regular.ttf",
-        "RobotoStatic-Regular.ttf",
-        "SourceSansPro-Regular.ttf",
-        "SourceSansPro-SemiBold.ttf",
-        "SourceSansPro-Bold.ttf",
-        "NotoSerif-Regular.ttf",
-        "NotoSerif-Bold.ttf",
-        "DroidSansMono.ttf"
-    };
-    char dst_ttf[YZ_MAX_PATH];
-    for (size_t i = 0; i < sizeof(aosp_targets) / sizeof(aosp_targets[0]); i++) {
-        (void)snprintf(dst_ttf, sizeof(dst_ttf), "%s/system/fonts/%s", moddir, aosp_targets[i]);
-        if (copy_file_binary(src_ttf, dst_ttf)) {
-            (void)chmod(dst_ttf, 0644);
-        }
-    }
-
-    char font_cache[YZ_MAX_PATH];
-    yz_resolve_path(sys_root, "/data/fonts/files", font_cache, sizeof(font_cache));
-    clean_dir_contents(font_cache, NULL);
-}
-
-void yz_customizer_run(const yz_device_info_t *dev, const yz_config_t *cfg,
-                       const char *moddir, yz_apply_stats_t *stats) {
+void yz_customizer_run(const yz_device_info_t *dev, const yz_config_t *cfg, yz_apply_stats_t *stats) {
     if (dev == NULL || cfg == NULL || cfg->enabled == 0) {
         return;
     }
@@ -123,10 +62,6 @@ void yz_customizer_run(const yz_device_info_t *dev, const yz_config_t *cfg,
             yz_resolve_path(dev->sys_root, "/data/tombstones", resolved, sizeof(resolved));
             clean_dir_contents(resolved, stats);
         }
-    }
-
-    if (cfg->font_override) {
-        apply_universal_fonts(dev->sys_root, moddir);
     }
 }
 

@@ -1,6 +1,8 @@
 #include "yinzero.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,18 +16,14 @@ void yz_config_set_defaults(yz_config_t *cfg) {
     cfg->enabled = 1;
     cfg->aggressive_mode = 1;
     cfg->stub_binaries = 1;
-    cfg->reduce_verbose_logs = 1;
     cfg->preserve_crash_logs = 0;
     cfg->trim_kernel_printk = 1;
     cfg->printk_level = 0;
     cfg->disable_ftrace = 1;
-    cfg->disable_vendor_diag = 1;
     cfg->disable_ramdumps = 1;
     cfg->wakelock_opt = 1;
     cfg->wakelock_threshold_ms = 5000;
     cfg->clean_stale_logs = 1;
-    cfg->font_override = 1;
-    cfg->boot_stabilize_sec = 5;
 }
 
 yz_status_t yz_config_validate(const yz_config_t *cfg) {
@@ -35,18 +33,14 @@ yz_status_t yz_config_validate(const yz_config_t *cfg) {
     if (cfg->enabled < 0 || cfg->enabled > 1) return YZ_ERR_INVALID;
     if (cfg->aggressive_mode < 0 || cfg->aggressive_mode > 1) return YZ_ERR_INVALID;
     if (cfg->stub_binaries < 0 || cfg->stub_binaries > 1) return YZ_ERR_INVALID;
-    if (cfg->reduce_verbose_logs < 0 || cfg->reduce_verbose_logs > 1) return YZ_ERR_INVALID;
     if (cfg->preserve_crash_logs < 0 || cfg->preserve_crash_logs > 1) return YZ_ERR_INVALID;
     if (cfg->trim_kernel_printk < 0 || cfg->trim_kernel_printk > 1) return YZ_ERR_INVALID;
     if (cfg->printk_level < 0 || cfg->printk_level > 7) return YZ_ERR_INVALID;
     if (cfg->disable_ftrace < 0 || cfg->disable_ftrace > 1) return YZ_ERR_INVALID;
-    if (cfg->disable_vendor_diag < 0 || cfg->disable_vendor_diag > 1) return YZ_ERR_INVALID;
     if (cfg->disable_ramdumps < 0 || cfg->disable_ramdumps > 1) return YZ_ERR_INVALID;
     if (cfg->wakelock_opt < 0 || cfg->wakelock_opt > 1) return YZ_ERR_INVALID;
     if (cfg->wakelock_threshold_ms < 1000 || cfg->wakelock_threshold_ms > 3600000) return YZ_ERR_INVALID;
     if (cfg->clean_stale_logs < 0 || cfg->clean_stale_logs > 1) return YZ_ERR_INVALID;
-    if (cfg->font_override < 0 || cfg->font_override > 1) return YZ_ERR_INVALID;
-    if (cfg->boot_stabilize_sec < 1 || cfg->boot_stabilize_sec > 60) return YZ_ERR_INVALID;
     return YZ_OK;
 }
 
@@ -66,8 +60,9 @@ static bool parse_int_strict(const char *val, int *out) {
         return false;
     }
     char *end = NULL;
+    errno = 0;
     long v = strtol(val, &end, 10);
-    if (end == val || *end != '\0') {
+    if (end == val || *end != '\0' || errno == ERANGE || v < INT_MIN || v > INT_MAX) {
         return false;
     }
     *out = (int)v;
@@ -110,18 +105,14 @@ static yz_status_t parse_config_file(const char *path, yz_config_t *out_cfg) {
         if (strcmp(key, "enabled") == 0) tmp.enabled = iv;
         else if (strcmp(key, "aggressive_mode") == 0) tmp.aggressive_mode = iv;
         else if (strcmp(key, "stub_binaries") == 0) tmp.stub_binaries = iv;
-        else if (strcmp(key, "reduce_verbose_logs") == 0) tmp.reduce_verbose_logs = iv;
         else if (strcmp(key, "preserve_crash_logs") == 0) tmp.preserve_crash_logs = iv;
         else if (strcmp(key, "trim_kernel_printk") == 0) tmp.trim_kernel_printk = iv;
         else if (strcmp(key, "printk_level") == 0) tmp.printk_level = iv;
         else if (strcmp(key, "disable_ftrace") == 0) tmp.disable_ftrace = iv;
-        else if (strcmp(key, "disable_vendor_diag") == 0) tmp.disable_vendor_diag = iv;
         else if (strcmp(key, "disable_ramdumps") == 0) tmp.disable_ramdumps = iv;
         else if (strcmp(key, "wakelock_opt") == 0) tmp.wakelock_opt = iv;
         else if (strcmp(key, "wakelock_threshold_ms") == 0) tmp.wakelock_threshold_ms = iv;
         else if (strcmp(key, "clean_stale_logs") == 0) tmp.clean_stale_logs = iv;
-        else if (strcmp(key, "font_override") == 0) tmp.font_override = iv;
-        else if (strcmp(key, "boot_stabilize_sec") == 0) tmp.boot_stabilize_sec = iv;
     }
     fclose(fp);
 
@@ -153,33 +144,25 @@ yz_status_t yz_config_save_atomic(const char *path, const yz_config_t *cfg) {
             "enabled=%d\n"
             "aggressive_mode=%d\n"
             "stub_binaries=%d\n"
-            "reduce_verbose_logs=%d\n"
             "preserve_crash_logs=%d\n"
             "trim_kernel_printk=%d\n"
             "printk_level=%d\n"
             "disable_ftrace=%d\n"
-            "disable_vendor_diag=%d\n"
             "disable_ramdumps=%d\n"
             "wakelock_opt=%d\n"
             "wakelock_threshold_ms=%d\n"
-            "clean_stale_logs=%d\n"
-            "font_override=%d\n"
-            "boot_stabilize_sec=%d\n",
+            "clean_stale_logs=%d\n",
             cfg->enabled,
             cfg->aggressive_mode,
             cfg->stub_binaries,
-            cfg->reduce_verbose_logs,
             cfg->preserve_crash_logs,
             cfg->trim_kernel_printk,
             cfg->printk_level,
             cfg->disable_ftrace,
-            cfg->disable_vendor_diag,
             cfg->disable_ramdumps,
             cfg->wakelock_opt,
             cfg->wakelock_threshold_ms,
-            cfg->clean_stale_logs,
-            cfg->font_override,
-            cfg->boot_stabilize_sec);
+            cfg->clean_stale_logs);
 
     if (fflush(fp) != 0) {
         fclose(fp);

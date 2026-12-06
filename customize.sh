@@ -37,7 +37,7 @@ case "$ABI" in
   armeabi*|arm*)   ARCH_DIR="armeabi-v7a" ;;
   x86_64*)         ARCH_DIR="x86_64" ;;
   x86*)            ARCH_DIR="x86" ;;
-  *)               ARCH_DIR="arm64-v8a" ;;
+  *)               ARCH_DIR="" ;;
 esac
 
 if [ ! -f "$MODPATH/bin/$ARCH_DIR/yinzerod" ] || [ ! -f "$MODPATH/bin/$ARCH_DIR/yinzero-stub" ]; then
