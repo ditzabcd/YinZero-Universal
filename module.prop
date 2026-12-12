@@ -3,4 +3,4 @@ name=YinZero Universal
 version=v8.0.2
 versionCode=82
 author=ditzx
-description=Universal native C11 logger & wakelock optimizer compatible with KernelSU/APatch metamodules and Magisk, preserving critical crash, security, thermal, and audit diagnostics.
+description=Lightweight native C11 zero-log module with delegated KernelSU/APatch metamodule mounting, Magisk fallback, silent one-shot hooks and capability-based controls. Android 5+; ARM/ARM64/x86/x86_64.

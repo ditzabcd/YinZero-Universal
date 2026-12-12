@@ -28,7 +28,7 @@ static void write_text(const char *path, const char *content) {
 }
 
 static void test_config_validation_and_recovery(void) {
-    char tmp_dir[] = "/tmp/yz_cfg_XXXXXX";
+    char tmp_dir[] = "/tmp/opencode/yz_cfg_XXXXXX";
     assert(mkdtemp(tmp_dir) != NULL);
 
     char conf[YZ_MAX_PATH];
@@ -64,7 +64,7 @@ static void test_config_validation_and_recovery(void) {
 }
 
 static void test_metamodule_backends_and_empty_abort(void) {
-    char root_dir[] = "/tmp/yz_meta_XXXXXX";
+    char root_dir[] = "/tmp/opencode/yz_meta_XXXXXX";
     assert(mkdtemp(root_dir) != NULL);
 
     char dir_buf[YZ_MAX_PATH + 64];
@@ -83,14 +83,16 @@ static void test_metamodule_backends_and_empty_abort(void) {
     assert(dev.has_metamodule_env == false);
     assert(yz_metamodule_prepare_stage(&dev, moddir) == YZ_ERR_UNSUPPORTED);
 
-    (void)snprintf(dir_buf, sizeof(dir_buf), "%s/data/adb/metamodule", root_dir);
+    (void)snprintf(dir_buf, sizeof(dir_buf), "%s/data/adb/modules/meta-vfs", root_dir);
     mkdir_p(dir_buf);
     (void)snprintf(file_buf, sizeof(file_buf), "%s/module.prop", dir_buf);
     write_text(file_buf, "id=meta-vfs\nname=KernelSU VFS Mount\nmetamodule=1\ndescription=VFS mount\n");
+    (void)snprintf(file_buf, sizeof(file_buf), "%s/data/adb/metamodule", root_dir);
+    assert(symlink("modules/meta-vfs", file_buf) == 0);
 
     yz_detect_device(root_dir, &dev);
     assert(dev.has_metamodule_env == true);
-    assert(dev.mount_mode == YZ_MOUNT_METAMODULE_VFS);
+    assert(dev.mount_mode == YZ_MOUNT_METAMODULE_GENERIC);
     assert(yz_metamodule_prepare_stage(&dev, moddir) == YZ_OK);
 
     char rm_cmd[YZ_MAX_PATH + 32];
@@ -100,7 +102,7 @@ static void test_metamodule_backends_and_empty_abort(void) {
 }
 
 static void test_aggressive_elf_stubbing_and_lifecycle(void) {
-    char root_dir[] = "/tmp/yz_root_XXXXXX";
+    char root_dir[] = "/tmp/opencode/yz_root_XXXXXX";
     assert(mkdtemp(root_dir) != NULL);
 
     char p1[YZ_MAX_PATH + 128];
@@ -113,11 +115,19 @@ static void test_aggressive_elf_stubbing_and_lifecycle(void) {
     mkdir_p(moddir);
     mkdir_p(datadir);
 
-    /* Place fake ELF stub payload inside $MODDIR/bin/yinzero-stub */
+    /* Use the real compiled ELF, not a magic-prefix mock. */
     (void)snprintf(p1, sizeof(p1), "%s/bin", moddir);
     mkdir_p(p1);
     (void)snprintf(p2, sizeof(p2), "%s/yinzero-stub", p1);
-    write_text(p2, "\x7f" "ELF_MOCK_STUB_BINARY");
+    FILE *in = fopen("build/host/yinzero-stub", "rb");
+    FILE *out = fopen(p2, "wb");
+    assert(in != NULL && out != NULL);
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) assert(fwrite(buf, 1, n, out) == n);
+    assert(!ferror(in));
+    fclose(in);
+    assert(fclose(out) == 0);
 
     /* Create mock target binaries across /system/bin and /vendor/bin */
     (void)snprintf(p1, sizeof(p1), "%s/system/bin", root_dir);
@@ -128,6 +138,11 @@ static void test_aggressive_elf_stubbing_and_lifecycle(void) {
     write_text(p2, "ORIG_TOMBSTONED");
     (void)snprintf(p2, sizeof(p2), "%s/sh", p1);
     write_text(p2, "ORIG_SH");
+    (void)snprintf(p2, sizeof(p2), "%s/atrace", p1);
+    write_text(p2, "ORIG_ATRACE");
+    assert(chmod(p2, 0755) == 0);
+    (void)snprintf(p2, sizeof(p2), "%s/simpleperf", p1);
+    assert(symlink("toybox", p2) == 0); /* Never replace a multicall symlink. */
 
     (void)snprintf(p1, sizeof(p1), "%s/vendor/bin", root_dir);
     mkdir_p(p1);
@@ -139,10 +154,12 @@ static void test_aggressive_elf_stubbing_and_lifecycle(void) {
 
     (void)snprintf(p1, sizeof(p1), "%s/data/adb/ksu", root_dir);
     mkdir_p(p1);
-    (void)snprintf(p1, sizeof(p1), "%s/data/adb/metamodule", root_dir);
+    (void)snprintf(p1, sizeof(p1), "%s/data/adb/modules/meta-overlayfs", root_dir);
     mkdir_p(p1);
     (void)snprintf(p2, sizeof(p2), "%s/module.prop", p1);
     write_text(p2, "id=meta-overlayfs\nname=OverlayFS Metamodule\nmetamodule=1\n");
+    (void)snprintf(p2, sizeof(p2), "%s/data/adb/metamodule", root_dir);
+    assert(symlink("modules/meta-overlayfs", p2) == 0);
 
     (void)snprintf(p1, sizeof(p1), "%s/proc/sys/kernel", root_dir);
     mkdir_p(p1);
@@ -160,14 +177,18 @@ static void test_aggressive_elf_stubbing_and_lifecycle(void) {
     yz_apply_stats_t stats;
     memset(&stats, 0, sizeof(stats));
     yz_logger_stub_all_binaries(&dev, &cfg, moddir, &stats);
-    assert(stats.binaries_stubbed == 3); /* logd, tombstoned, mobile_log_d; sh MUST NOT be stubbed */
+    assert(stats.binaries_stubbed == 1); /* Optional atrace only; no init-daemon stubs. */
 
     (void)snprintf(p2, sizeof(p2), "%s/system/bin/logd", moddir);
-    assert(access(p2, X_OK) == 0);
+    assert(access(p2, F_OK) != 0);
     (void)snprintf(p2, sizeof(p2), "%s/system/bin/tombstoned", moddir);
-    assert(access(p2, X_OK) == 0);
+    assert(access(p2, F_OK) != 0);
     (void)snprintf(p2, sizeof(p2), "%s/system/vendor/bin/mobile_log_d", moddir);
+    assert(access(p2, F_OK) != 0);
+    (void)snprintf(p2, sizeof(p2), "%s/system/bin/atrace", moddir);
     assert(access(p2, X_OK) == 0);
+    (void)snprintf(p2, sizeof(p2), "%s/system/bin/simpleperf", moddir);
+    assert(access(p2, F_OK) != 0);
     (void)snprintf(p2, sizeof(p2), "%s/system/bin/sh", moddir);
     assert(access(p2, F_OK) != 0);
 

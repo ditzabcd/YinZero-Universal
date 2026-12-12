@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "zero_log.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -15,7 +16,6 @@ extern "C" {
 #define YZ_DATA_DIR      "/data/adb/yinzero"
 #define YZ_CONF_PATH     "/data/adb/yinzero/yinzero.conf"
 #define YZ_CONF_BAK_PATH "/data/adb/yinzero/yinzero.conf.bak"
-#define YZ_LOG_PATH      "/data/adb/yinzero/yinzero.log"
 #define YZ_GUARD_PATH    "/data/adb/yinzero/.boot_guard"
 
 #define YZ_MAX_PATH      512
@@ -50,17 +50,16 @@ typedef enum {
     YZ_MOUNT_METAMODULE_OVERLAY,
     YZ_MOUNT_METAMODULE_MAGIC,
     YZ_MOUNT_METAMODULE_VFS,
-    YZ_MOUNT_METAMODULE_BIND
+    YZ_MOUNT_METAMODULE_BIND,
+    YZ_MOUNT_METAMODULE_GENERIC
 } yz_mount_mode_t;
 
 enum {
     YZ_CAP_SYSCTL_PRINTK    = (1u << 0),
     YZ_CAP_FTRACE           = (1u << 1),
     YZ_CAP_RAMDUMPS         = (1u << 2),
-    YZ_CAP_BINDER_LOGS      = (1u << 3),
-    YZ_CAP_RESETPROP        = (1u << 4),
-    YZ_CAP_APPOPS           = (1u << 5),
-    YZ_CAP_WAKEUP_SYSFS     = (1u << 6)
+    YZ_CAP_APPOPS           = (1u << 3),
+    YZ_CAP_WAKEUP_SYSFS     = (1u << 4)
 };
 
 typedef struct {
@@ -81,7 +80,6 @@ typedef struct {
     yz_mount_mode_t mount_mode;
     char metamodule_id[64];
     char metamodule_name[96];
-    char resetprop_bin[YZ_MAX_PATH];
     uint32_t capabilities;
 } yz_device_info_t;
 
@@ -116,10 +114,10 @@ typedef struct {
 /* Path helper */
 void yz_resolve_path(const char *sys_root, const char *abs_path, char *out, size_t cap);
 
-/* Core logging */
-void yz_log_init(const char *log_path, bool to_stderr);
-void yz_log_msg(const char *level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-void yz_log_close(void);
+/* Silent compatibility helpers; no liblog, dynamic loader or resident process. */
+bool yz_quiet_stdio(void);
+bool yz_run_quiet(char *const argv[]);
+bool yz_prop_get(const yz_device_info_t *dev, const char *key, char *out, size_t cap);
 
 /* Configuration & bootloop recovery */
 void yz_config_set_defaults(yz_config_t *cfg);
@@ -136,7 +134,6 @@ const char *yz_soc_vendor_name(yz_soc_vendor_t vendor);
 const char *yz_root_mgr_name(yz_root_mgr_t mgr);
 const char *yz_mount_mode_name(yz_mount_mode_t mode);
 bool yz_sysfs_write_str(const char *sys_root, const char *abs_path, const char *val);
-bool yz_prop_set(const yz_device_info_t *dev, const char *key, const char *val);
 
 /* Universal metamodule detection & mount delegation */
 void yz_metamodule_detect(const char *sys_root, yz_device_info_t *info);

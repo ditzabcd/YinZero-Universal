@@ -1,10 +1,8 @@
 #!/system/bin/sh
+exec >/dev/null 2>&1
 MODDIR=${0%/*}
-BIN="$MODDIR/system/bin/yinzerod"
-
-if [ -x "$BIN" ]; then
-  "$BIN" uninstall --moddir "$MODDIR"
-else
-  rm -rf /data/adb/yinzero
+if [ -x "$MODDIR/bin/yinzerod" ]; then
+  exec "$MODDIR/bin/yinzerod" uninstall --moddir "$MODDIR"
 fi
-exit 0
+# Fixed, module-owned state only; mount teardown belongs to the manager.
+rm -rf /data/adb/yinzero

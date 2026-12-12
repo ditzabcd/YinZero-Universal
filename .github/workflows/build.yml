@@ -1,257 +1,43 @@
-name: YinZero Universal CI/CD
+name: YinZero CI
 
 on:
+  push:
+  pull_request:
   workflow_dispatch:
-    inputs:
-      bump_type:
-        description: 'Version bump (patch, minor, major)'
-        required: true
-        default: 'patch'
-        type: choice
-        options:
-          - patch
-          - minor
-          - major
-      release_notes:
-        description: 'Release notes (leave empty to use git log)'
-        required: false
-        default: ''
-        type: string
 
 permissions:
-  contents: write
-
-concurrency:
-  group: yinzero-ci-${{ github.ref }}
-  cancel-in-progress: false
-
-env:
-  TELEGRAM_CHANNEL: "@ditzkrx6886"
+  contents: read
 
 jobs:
-  build-and-release:
-    name: Build & Release
+  verify:
+    name: Host tests and Android package
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: true
 
-      - name: Notify build started
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      - name: Host tests and static checks
         run: |
-          [ -n "$TELEGRAM_BOT_TOKEN" ] || exit 0
-          curl -sS --max-time 20 -o /dev/null -X POST \
-            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-            -d "chat_id=${TELEGRAM_CHANNEL}" \
-            --data-urlencode "text=YinZero Universal build started: ${GITHUB_REF_NAME} @ ${GITHUB_SHA:0:7} - ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
-            || echo "Telegram start notification failed (non-fatal)."
-
-      - name: Bump version
-        id: ver
-        env:
-          BUMP_TYPE: ${{ inputs.bump_type }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          CUR_VER=$(grep -E '^version=' module.prop | cut -d'=' -f2 | xargs)
-          CUR_CODE=$(grep -E '^versionCode=' module.prop | cut -d'=' -f2 | xargs)
-          CLEAN_VER="${CUR_VER#v}"
-          IFS='.' read -r MAJOR MINOR PATCH <<< "$CLEAN_VER"
-          MAJOR=${MAJOR:-8}
-          MINOR=${MINOR:-0}
-          PATCH=${PATCH:-0}
-          CUR_CODE=${CUR_CODE:-80}
-
-          case "${BUMP_TYPE:-patch}" in
-            major)
-              MAJOR=$((MAJOR + 1))
-              MINOR=0
-              PATCH=0
-              ;;
-            minor)
-              MINOR=$((MINOR + 1))
-              PATCH=0
-              ;;
-            *)
-              PATCH=$((PATCH + 1))
-              ;;
-          esac
-
-          NEW_VER="v${MAJOR}.${MINOR}.${PATCH}"
-          NEW_CODE=$((CUR_CODE + 1))
-
-          sed -i "s/^version=.*/version=${NEW_VER}/" module.prop
-          sed -i "s/^versionCode=.*/versionCode=${NEW_CODE}/" module.prop
-          sed -i "s/^#define YZ_VERSION_STR.*/#define YZ_VERSION_STR   \"${NEW_VER}\"/" include/yinzero.h
-          sed -i "s/^#define YZ_VERSION_CODE.*/#define YZ_VERSION_CODE  ${NEW_CODE}/" include/yinzero.h
-
-          echo "new_ver=${NEW_VER}" >> "$GITHUB_OUTPUT"
-          echo "new_code=${NEW_CODE}" >> "$GITHUB_OUTPUT"
-
-      - name: Prepare changelog
-        env:
-          CUSTOM_NOTES: ${{ inputs.release_notes }}
-        run: |
-          PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
-          if [ -n "$PREV_TAG" ]; then
-            git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s (%h)" > /tmp/raw_commits.txt || true
-          else
-            git log -n 10 --no-merges --pretty=format:"- %s (%h)" > /tmp/raw_commits.txt || true
-          fi
-
-          if [ ! -s /tmp/raw_commits.txt ]; then
-            git log -n 1 --pretty=format:"- %s (%h)" > /tmp/raw_commits.txt
-          fi
-
-          python3 - << 'PY'
-          import os
-
-          custom = os.environ.get("CUSTOM_NOTES", "").strip()
-          if custom:
-              out = custom
-          else:
-              with open("/tmp/raw_commits.txt", "r", encoding="utf-8") as f:
-                  lines = [ln.strip() for ln in f if ln.strip() and "chore(release):" not in ln]
-              out = "\n".join(lines) if lines else "- Maintenance build"
-
-          with open("/tmp/changelog.txt", "w", encoding="utf-8") as f:
-              f.write(out + "\n")
-          PY
-
-      - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y clang binutils zip
-
-      - name: Static analysis & host tests
-        run: |
-          make static-check
           make test
+          make static-check
 
-      - name: Setup Android NDK r27d
+      - name: Set up Android NDK
         uses: nttld/setup-ndk@v1
+        id: ndk
         with:
           ndk-version: r27d
           local-cache: true
 
-      - name: Cross-compile & package
-        id: pkg
-        run: |
-          make package VER_NAME="${{ steps.ver.outputs.new_ver }}"
-          ZIP_FILE="dist/YinZero-Universal-${{ steps.ver.outputs.new_ver }}.zip"
-          SHA256_VAL=$(sha256sum "$ZIP_FILE" | awk '{print $1}')
-          echo "sha256=${SHA256_VAL}" >> "$GITHUB_OUTPUT"
-          (cd dist && sha256sum -c *.sha256)
+      - name: Cross-compile and package
+        run: make package
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
 
-          cat << EOF > /tmp/release_notes.md
-          ## YinZero Universal ${{ steps.ver.outputs.new_ver }} (${{ steps.ver.outputs.new_code }})
-
-          ### Changes
-          $(cat /tmp/changelog.txt)
-
-          ### Checksum
-          - SHA-256: \`${SHA256_VAL}\`
-          EOF
-
-      - name: Commit version & push tag
-        run: |
-          git add module.prop include/yinzero.h
-          git commit -m "chore(release): ${{ steps.ver.outputs.new_ver }}"
-          git tag -a "${{ steps.ver.outputs.new_ver }}" -m "${{ steps.ver.outputs.new_ver }}"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
-          git push origin "${{ steps.ver.outputs.new_ver }}"
-
-      - name: Publish GitHub Release
-        id: gh_release
-        uses: softprops/action-gh-release@v2
+      - name: Upload verified ZIP and checksum
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ steps.ver.outputs.new_ver }}
-          name: YinZero Universal ${{ steps.ver.outputs.new_ver }}
-          body_path: /tmp/release_notes.md
-          files: dist/*
-          overwrite_files: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Notify Telegram
-        if: always()
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          JOB_STATUS: ${{ job.status }}
-          NEW_VER: ${{ steps.ver.outputs.new_ver }}
-          NEW_CODE: ${{ steps.ver.outputs.new_code }}
-          SHA256_VAL: ${{ steps.pkg.outputs.sha256 }}
-          RELEASE_URL: ${{ steps.gh_release.outputs.url }}
-        run: |
-          python3 - << 'PY'
-          import html, json, os, urllib.request
-
-          token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-          if not token:
-              print("TELEGRAM_BOT_TOKEN not set; skipping Telegram notification.")
-              raise SystemExit(0)
-
-          channel = os.environ.get("TELEGRAM_CHANNEL", "@ditzkrx6886")
-          status = os.environ.get("JOB_STATUS", "unknown")
-          repo = os.environ.get("GITHUB_REPOSITORY", "")
-          ref = os.environ.get("GITHUB_REF_NAME", "")
-          sha = os.environ.get("GITHUB_SHA", "")[:7]
-          run_id = os.environ.get("GITHUB_RUN_ID", "")
-          server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
-          repo_url = f"{server}/{repo}"
-          run_url = f"{repo_url}/actions/runs/{run_id}"
-
-          if status == "success":
-              ver = html.escape(os.environ.get("NEW_VER", ""))
-              code = html.escape(os.environ.get("NEW_CODE", ""))
-              sha256_val = html.escape(os.environ.get("SHA256_VAL", ""))
-              rel_url = os.environ.get("RELEASE_URL") or f"{repo_url}/releases/tag/{ver}"
-              dl_url = f"{repo_url}/releases/download/{ver}/YinZero-Universal-{ver}.zip"
-
-              changes = ""
-              if os.path.exists("/tmp/changelog.txt"):
-                  with open("/tmp/changelog.txt", "r", encoding="utf-8") as f:
-                      changes = html.escape(f.read().strip())
-              if len(changes) > 1200:
-                  changes = changes[:1190] + "\n..."
-
-              text = (
-                  f"<b>YinZero Universal {ver} ({code})</b>\n\n"
-                  f"<b>Changes:</b>\n<pre>{changes}</pre>\n\n"
-                  f"<b>SHA-256:</b>\n<code>{sha256_val}</code>\n\n"
-                  f"<a href=\"{rel_url}\">Release</a> | "
-                  f"<a href=\"{dl_url}\">Download ZIP</a> | "
-                  f"<a href=\"{run_url}\">Build Log</a>"
-              )
-          elif status == "cancelled":
-              text = (
-                  f"<b>YinZero Universal Build Cancelled</b>\n"
-                  f"Branch: <code>{html.escape(ref)}</code> | Commit: <code>{html.escape(sha)}</code>\n"
-                  f"<a href=\"{run_url}\">Build Log</a>"
-              )
-          else:
-              text = (
-                  f"<b>YinZero Universal Build Failed</b>\n"
-                  f"Branch: <code>{html.escape(ref)}</code> | Commit: <code>{html.escape(sha)}</code>\n"
-                  f"<a href=\"{run_url}\">Build Log</a>"
-              )
-
-          url = f"https://api.telegram.org/bot{token}/sendMessage"
-          payload = json.dumps({
-              "chat_id": channel,
-              "text": text,
-              "parse_mode": "HTML",
-              "disable_web_page_preview": True
-          }).encode("utf-8")
-
-          req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-          try:
-              with urllib.request.urlopen(req, timeout=25) as resp:
-                  print("Telegram notified:", resp.status)
-          except Exception as exc:
-              print(f"Telegram notification failed (non-fatal): {exc}")
-          PY
+          name: YinZero-Universal
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14

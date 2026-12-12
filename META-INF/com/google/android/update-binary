@@ -5,14 +5,12 @@
 #################
 
 umask 022
+exec >/dev/null 2>&1
 
 # echo before loading util_functions
-ui_print() { echo "$1"; }
+ui_print() { :; }
 
 require_new_magisk() {
-  ui_print "*******************************"
-  ui_print " Magisk v20.4 or newer required "
-  ui_print "*******************************"
   exit 1
 }
 
@@ -27,7 +25,7 @@ mount /data 2>/dev/null
 
 [ -f /data/adb/magisk/util_functions.sh ] || require_new_magisk
 . /data/adb/magisk/util_functions.sh
+ui_print() { :; }
 [ "${MAGISK_VER_CODE:-0}" -lt 20400 ] && require_new_magisk
 
 install_module
-exit 0

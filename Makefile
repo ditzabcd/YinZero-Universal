@@ -1,7 +1,7 @@
-VER_NAME ?= v8.0.1
+VER_NAME ?= $(shell sed -n 's/^version=//p' module.prop | head -n 1)
 
 CORE_SRCS := \
-	src/core/log.c \
+	src/core/compat.c \
 	src/core/config.c \
 	src/detect/device_detect.c \
 	src/meta/metamodule.c \
@@ -21,12 +21,14 @@ COMMON_CFLAGS := -std=c11 -D_GNU_SOURCE -Iinclude \
 HOST_CC     ?= cc
 HOST_CFLAGS := $(COMMON_CFLAGS) -O2 -g -fsanitize=address,undefined
 
-ANDROID_API ?= 24
+ANDROID_API ?= 21
 ABIS        := arm64-v8a armeabi-v7a x86_64 x86
 
 NDK_TOOLCHAIN := $(ANDROID_NDK_HOME)/toolchains/llvm/prebuilt/linux-x86_64/bin
-NDK_CFLAGS    := $(COMMON_CFLAGS) -Os -flto -DNDEBUG -fPIE -ffunction-sections -fdata-sections
-NDK_LDFLAGS   := -pie -flto -Wl,--gc-sections -Wl,--build-id=sha1 -s
+NDK_CFLAGS    := $(COMMON_CFLAGS) -Os -flto -DNDEBUG -DLOG_NDEBUG=1 -fPIE -ffunction-sections -fdata-sections
+NDK_LDFLAGS   := -pie -flto -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,max-page-size=16384 -s
+CLANG ?= clang
+HEADERS := $(wildcard include/*.h)
 
 .PHONY: all test static-check verify-ndk android verify-elf package clean
 
@@ -40,10 +42,18 @@ test:
 	./build/host/test_yinzero
 	./build/host/yinzerod version
 	./build/host/yinzero-stub --version
+	python3 tests/test_lifecycle.py
 
 static-check:
 	mkdir -p build/static
-	clang --analyze -Xanalyzer -analyzer-output=text $(COMMON_CFLAGS) $(DAEMON_SRCS) $(STUB_SRCS)
+	@if command -v $(CLANG) >/dev/null 2>&1; then \
+		$(CLANG) --analyze -Xanalyzer -analyzer-output=text $(COMMON_CFLAGS) $(DAEMON_SRCS) $(STUB_SRCS); \
+	else \
+		for src in $(DAEMON_SRCS) $(STUB_SRCS); do \
+			$(HOST_CC) -fanalyzer -c $(COMMON_CFLAGS) "$$src" -o /dev/null || exit 1; \
+		done; \
+	fi
+	@for script in *.sh META-INF/com/google/android/update-binary; do sh -n "$$script" || exit 1; done
 
 verify-ndk:
 	@test -n "$(ANDROID_NDK_HOME)" || (echo "ANDROID_NDK_HOME is not set" && exit 1)
@@ -51,11 +61,11 @@ verify-ndk:
 	@echo "[NDK OK] $(ANDROID_NDK_HOME)"
 
 define BUILD_ABI_RULE
-build/android/$(1)/yinzerod: $(DAEMON_SRCS)
+build/android/$(1)/yinzerod: $(DAEMON_SRCS) $(HEADERS) Makefile
 	mkdir -p build/android/$(1)
 	$(NDK_TOOLCHAIN)/$(2)$(ANDROID_API)-clang $(NDK_CFLAGS) $(NDK_LDFLAGS) $(DAEMON_SRCS) -o $$@
 
-build/android/$(1)/yinzero-stub: $(STUB_SRCS)
+build/android/$(1)/yinzero-stub: $(STUB_SRCS) $(HEADERS) Makefile
 	mkdir -p build/android/$(1)
 	$(NDK_TOOLCHAIN)/$(2)$(ANDROID_API)-clang $(NDK_CFLAGS) $(NDK_LDFLAGS) $(STUB_SRCS) -o $$@
 endef
@@ -80,13 +90,14 @@ verify-elf: android
 			echo "[ELF OK] $$f -> $$(readelf -h "$$f" | grep Machine: | xargs)"; \
 		done; \
 	done
+	python3 tests/test_lifecycle.py --elf build/android
 
 package: verify-elf
-	rm -rf build/pkg dist
+	rm -rf build/pkg
 	mkdir -p build/pkg/META-INF/com/google/android dist
 	cp -f META-INF/com/google/android/update-binary build/pkg/META-INF/com/google/android/
 	cp -f META-INF/com/google/android/updater-script build/pkg/META-INF/com/google/android/
-	cp -f module.prop system.prop customize.sh post-fs-data.sh service.sh action.sh uninstall.sh build/pkg/
+	cp -f README.md module.prop system.prop customize.sh post-fs-data.sh service.sh action.sh uninstall.sh build/pkg/
 	for abi in $(ABIS); do \
 		mkdir -p "build/pkg/bin/$$abi"; \
 		cp -f "build/android/$$abi/yinzerod" "build/pkg/bin/$$abi/yinzerod"; \

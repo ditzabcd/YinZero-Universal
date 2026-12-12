@@ -124,23 +124,13 @@ static void run_appops_cmd(const yz_device_info_t *dev, const char *pkg,
     char cmd_bin[YZ_MAX_PATH];
     yz_resolve_path(dev->sys_root, "/system/bin/cmd", cmd_bin, sizeof(cmd_bin));
     if (access(cmd_bin, X_OK) != 0) {
+        yz_resolve_path(dev->sys_root, "/system/bin/appops", cmd_bin, sizeof(cmd_bin));
+        char *const fallback[] = { cmd_bin, "set", (char *)pkg, (char *)op, (char *)mode, NULL };
+        (void)yz_run_quiet(fallback);
         return;
     }
-    pid_t pid = fork();
-    if (pid == 0) {
-        int devnull = open("/dev/null", O_WRONLY);
-        if (devnull >= 0) {
-            (void)dup2(devnull, STDOUT_FILENO);
-            (void)dup2(devnull, STDERR_FILENO);
-            close(devnull);
-        }
-        execl(cmd_bin, "cmd", "appops", "set", pkg, op, mode, (char *)NULL);
-        _exit(127);
-    }
-    if (pid > 0) {
-        int st = 0;
-        (void)waitpid(pid, &st, 0);
-    }
+    char *const args[] = { cmd_bin, "appops", "set", (char *)pkg, (char *)op, (char *)mode, NULL };
+    (void)yz_run_quiet(args);
 }
 
 static void tune_all_package_wakelocks(const yz_device_info_t *dev, const char *mode, yz_apply_stats_t *stats) {
@@ -189,5 +179,16 @@ void yz_wakelock_restore_all(const yz_device_info_t *dev) {
     if (dev == NULL) {
         return;
     }
-    tune_all_package_wakelocks(dev, "allow", NULL);
+    /* Never change every package's existing policy during a default uninstall. */
+    char conf[YZ_MAX_PATH];
+    yz_resolve_path(dev->sys_root, YZ_CONF_PATH, conf, sizeof(conf));
+    FILE *fp = fopen(conf, "r");
+    if (fp == NULL) return;
+    char line[128];
+    bool enabled = false;
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        if (strcmp(line, "wakelock_opt=1\n") == 0) enabled = true;
+    }
+    fclose(fp);
+    if (enabled) tune_all_package_wakelocks(dev, "default", NULL);
 }

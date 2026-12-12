@@ -21,7 +21,8 @@ void yz_config_set_defaults(yz_config_t *cfg) {
     cfg->printk_level = 0;
     cfg->disable_ftrace = 1;
     cfg->disable_ramdumps = 1;
-    cfg->wakelock_opt = 1;
+    /* Device-wide wakeup/AppOps changes require explicit opt-in. */
+    cfg->wakelock_opt = 0;
     cfg->wakelock_threshold_ms = 5000;
     cfg->clean_stale_logs = 1;
 }
@@ -131,11 +132,15 @@ yz_status_t yz_config_save_atomic(const char *path, const yz_config_t *cfg) {
         return YZ_ERR_INVALID;
     }
 
-    char tmp_path[YZ_MAX_PATH + 8];
-    (void)snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
-
-    FILE *fp = fopen(tmp_path, "w");
+    char tmp_path[YZ_MAX_PATH + 16];
+    int n = snprintf(tmp_path, sizeof(tmp_path), "%s.XXXXXX", path);
+    if (n < 0 || (size_t)n >= sizeof(tmp_path)) return YZ_ERR_INVALID;
+    int fd = mkstemp(tmp_path);
+    if (fd < 0) return YZ_ERR_IO;
+    FILE *fp = fdopen(fd, "w");
     if (fp == NULL) {
+        close(fd);
+        (void)unlink(tmp_path);
         return YZ_ERR_IO;
     }
 
@@ -169,8 +174,11 @@ yz_status_t yz_config_save_atomic(const char *path, const yz_config_t *cfg) {
         (void)unlink(tmp_path);
         return YZ_ERR_IO;
     }
-    (void)fsync(fileno(fp));
-    fclose(fp);
+    bool synced = fsync(fileno(fp)) == 0;
+    if (fclose(fp) != 0 || !synced) {
+        (void)unlink(tmp_path);
+        return YZ_ERR_IO;
+    }
 
     if (rename(tmp_path, path) != 0) {
         (void)unlink(tmp_path);
@@ -185,22 +193,19 @@ yz_status_t yz_config_load_with_recovery(const char *path, const char *bak_path,
     }
 
     if (parse_config_file(path, out_cfg) == YZ_OK) {
-        if (bak_path != NULL && bak_path[0] != '\0') {
-            (void)yz_config_save_atomic(bak_path, out_cfg);
-        }
+        /* A valid configuration needs no disk rewrite on each boot/action. */
         return YZ_OK;
     }
 
     if (bak_path != NULL && parse_config_file(bak_path, out_cfg) == YZ_OK) {
         yz_log_msg("WARN", "Primary config invalid; recovered from backup %s", bak_path);
-        (void)yz_config_save_atomic(path, out_cfg);
-        return YZ_OK;
+        return yz_config_save_atomic(path, out_cfg);
     }
 
     yz_config_set_defaults(out_cfg);
-    (void)yz_config_save_atomic(path, out_cfg);
+    if (yz_config_save_atomic(path, out_cfg) != YZ_OK) return YZ_ERR_IO;
     if (bak_path != NULL && bak_path[0] != '\0') {
-        (void)yz_config_save_atomic(bak_path, out_cfg);
+        if (yz_config_save_atomic(bak_path, out_cfg) != YZ_OK) return YZ_ERR_IO;
     }
     return YZ_OK;
 }
