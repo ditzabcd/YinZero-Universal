@@ -9,22 +9,23 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 
-def format_message(phase, status, ref, sha, run_url):
+def format_message(phase, status, ref, sha, run_url, workflow="YinZero CI"):
     ref = html.escape(ref or "unknown")
     sha = html.escape((sha or "")[:7])
     run_url = html.escape(run_url, quote=True)
+    workflow = html.escape(workflow or "YinZero CI")
 
     if phase == "started":
-        title = "YinZero CI started"
+        title = f"{workflow} started"
         detail = "Build and verification are running."
     elif status == "success":
-        title = "YinZero CI passed"
-        detail = "The package and checksum are available in the workflow artifacts."
+        title = f"{workflow} passed"
+        detail = "The package, release, or verification result is available."
     elif status == "cancelled":
-        title = "YinZero CI cancelled"
+        title = f"{workflow} cancelled"
         detail = "The workflow was cancelled before completion."
     else:
-        title = "YinZero CI failed"
+        title = f"{workflow} failed"
         detail = "Open the workflow for the failing step and its log."
 
     return (
@@ -59,10 +60,11 @@ def main():
     run_url = f"{server}/{repository}/actions/runs/{run_id}"
     text = format_message(
         phase,
-        os.environ.get("JOB_STATUS", "unknown"),
-        os.environ.get("GITHUB_REF_NAME", "unknown"),
-        os.environ.get("GITHUB_SHA", ""),
-        run_url,
+        os.environ.get("CI_STATUS", os.environ.get("JOB_STATUS", "unknown")),
+        os.environ.get("CI_REF", os.environ.get("GITHUB_REF_NAME", "unknown")),
+        os.environ.get("CI_SHA", os.environ.get("GITHUB_SHA", "")),
+        os.environ.get("CI_RUN_URL", run_url),
+        os.environ.get("CI_WORKFLOW", "YinZero CI"),
     )
 
     payload = json.dumps(

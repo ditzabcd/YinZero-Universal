@@ -1,6 +1,10 @@
 name: YinZero Release
 
 on:
+  workflow_run:
+    workflows: ["YinZero Build"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -13,6 +17,7 @@ concurrency:
 jobs:
   release:
     name: Verify, version, and publish
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) }}
     runs-on: ubuntu-latest
     steps:
       - name: Require the main branch
@@ -27,42 +32,62 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Determine release version
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          BUILD_TRIGGERED: ${{ github.event_name == 'workflow_run' }}
         run: |
           set -euo pipefail
+          if [[ "$BUILD_TRIGGERED" == "true" ]]; then
+            git fetch --force origin main:refs/remotes/origin/main
+            if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
+              printf 'skip=true\n' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
           git fetch --force --tags origin
           latest_tag=$(git tag --list 'v[0-9]*' --sort=-version:refname | head -n 1)
           [[ -n "$latest_tag" ]]
           current=$(sed -n 's/^version=//p' module.prop)
           [[ "$current" == "$latest_tag" ]]
+          commits_since_tag=$(git rev-list --count "${latest_tag}..HEAD")
 
-          if gh release view "$latest_tag" --json tagName >/dev/null 2>&1; then
-            git log "$latest_tag..HEAD" --format=%B%x00 > "$RUNNER_TEMP/release-commits"
-            python3 .github/scripts/release_version.py \
-              --messages-file "$RUNNER_TEMP/release-commits" --apply | tee -a "$GITHUB_OUTPUT"
-            printf 'notes_start=%s\n' "$latest_tag" >> "$GITHUB_OUTPUT"
-            printf 'recovery=false\n' >> "$GITHUB_OUTPUT"
-          else
-            # If publication failed after tagging, allow a retry of that exact commit.
-            [[ "$(git rev-parse HEAD)" == "$(git rev-parse "$latest_tag^{commit}")" ]]
+          if [[ "$commits_since_tag" == "0" ]]; then
+            if gh release view "$latest_tag" --json tagName >/dev/null 2>&1; then
+              printf 'skip=true\n' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            # Retry publication when an earlier run created the tag but not the release.
             previous_tag=$(git tag --list 'v[0-9]*' --sort=-version:refname | sed -n '2p')
             [[ -n "$previous_tag" ]]
             printf 'version=%s\n' "$latest_tag" >> "$GITHUB_OUTPUT"
             printf 'bump=recovery\n' >> "$GITHUB_OUTPUT"
             printf 'notes_start=%s\n' "$previous_tag" >> "$GITHUB_OUTPUT"
             printf 'recovery=true\n' >> "$GITHUB_OUTPUT"
+            printf 'skip=false\n' >> "$GITHUB_OUTPUT"
+          else
+            git log "$latest_tag..HEAD" --format=%B%x00 > "$RUNNER_TEMP/release-commits"
+            python3 .github/scripts/release_version.py \
+              --messages-file "$RUNNER_TEMP/release-commits" \
+              --changelog CHANGELOG.md \
+              --date "$(date -u +%F)" \
+              --apply | tee -a "$GITHUB_OUTPUT"
+            printf 'notes_start=%s\n' "$latest_tag" >> "$GITHUB_OUTPUT"
+            printf 'recovery=false\n' >> "$GITHUB_OUTPUT"
+            printf 'skip=false\n' >> "$GITHUB_OUTPUT"
           fi
 
       - name: Host tests and static checks
+        if: ${{ steps.release.outputs.skip != 'true' }}
         run: |
           make test
           make static-check
 
       - name: Set up Android NDK
+        if: ${{ steps.release.outputs.skip != 'true' }}
         uses: nttld/setup-ndk@v1
         id: ndk
         with:
@@ -71,11 +96,13 @@ jobs:
           local-cache: false
 
       - name: Cross-compile and package
+        if: ${{ steps.release.outputs.skip != 'true' }}
         run: make package
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
 
       - name: Verify release checksum
+        if: ${{ steps.release.outputs.skip != 'true' }}
         shell: bash
         env:
           VERSION: ${{ steps.release.outputs.version }}
@@ -84,19 +111,20 @@ jobs:
           (cd dist && sha256sum -c "YinZero-Universal-${VERSION}.zip.sha256")
 
       - name: Commit version and create tag
-        if: ${{ steps.release.outputs.recovery != 'true' }}
+        if: ${{ steps.release.outputs.skip != 'true' && steps.release.outputs.recovery != 'true' }}
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add module.prop include/yinzero.h
+          git add module.prop include/yinzero.h CHANGELOG.md
           git commit -m "chore(release): ${VERSION}"
           git tag -a "${VERSION}" -m "YinZero Universal ${VERSION}"
-          git push origin HEAD:main "refs/tags/${VERSION}"
+          git push --atomic origin HEAD:main "refs/tags/${VERSION}"
 
       - name: Publish GitHub release
+        if: ${{ steps.release.outputs.skip != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.release.outputs.version }}
@@ -109,4 +137,5 @@ jobs:
             --verify-tag \
             --title "YinZero Universal ${VERSION}" \
             --generate-notes \
-            --notes-start-tag "$NOTES_START"
+            --notes-start-tag "$NOTES_START" \
+            --latest

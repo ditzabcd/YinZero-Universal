@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
 
-from release_version import bump_version, release_kind, update_metadata
+from release_version import bump_version, release_kind, update_changelog, update_metadata
 
 
 class ReleaseVersionTests(unittest.TestCase):
@@ -34,6 +34,15 @@ class ReleaseVersionTests(unittest.TestCase):
             self.assertIn("version=v8.1.0\nversionCode=83\n", module.read_text())
             self.assertIn('YZ_VERSION_STR   "v8.1.0"', header.read_text())
             self.assertIn("YZ_VERSION_CODE  83", header.read_text())
+
+    def test_changelog_prepends_history_and_preserves_previous_releases(self):
+        with tempfile.TemporaryDirectory(prefix="yinzero-changelog-") as temp:
+            changelog = Path(temp) / "CHANGELOG.md"
+            changelog.write_text("# Changelog\n\n## v8.0.2\n\n- baseline\n", encoding="utf-8")
+            update_changelog(changelog, "v8.1.0", ["feat: add release automation"], "2026-12-13")
+            text = changelog.read_text()
+            self.assertLess(text.index("v8.1.0"), text.index("v8.0.2"))
+            self.assertIn("- feat: add release automation", text)
 
 
 if __name__ == "__main__":

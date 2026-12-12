@@ -2,6 +2,7 @@
 """Infer a SemVer release from commit history and update package metadata."""
 
 import argparse
+from datetime import date
 from pathlib import Path
 import re
 import sys
@@ -90,11 +91,33 @@ def update_metadata(module_path, header_path, version):
     return code
 
 
+def update_changelog(changelog_path, version, commits, release_date=None):
+    """Prepend a history-based release entry to CHANGELOG.md."""
+    messages = [message.strip() for message in commits if message.strip()]
+    if not messages:
+        raise ValueError("cannot create a changelog entry without commits")
+    changelog_path = Path(changelog_path)
+    existing = (changelog_path.read_text(encoding="utf-8")
+                if changelog_path.exists() else "# Changelog\n")
+    if not existing.startswith("# Changelog"):
+        existing = "# Changelog\n\n" + existing.lstrip()
+    first_line, separator, body = existing.partition("\n")
+    if not separator:
+        body = ""
+    release_date = release_date or date.today().isoformat()
+    entries = [f"- {message.splitlines()[0].strip()}" for message in messages]
+    section = f"## {version} - {release_date}\n\n" + "\n".join(entries)
+    changelog_path.write_text(f"{first_line}\n\n{section}\n\n{body.lstrip()}",
+                              encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--messages-file", type=Path, required=True,
                         help="git log output with commit messages separated by NUL")
     parser.add_argument("--apply", action="store_true", help="update module.prop and header")
+    parser.add_argument("--changelog", type=Path, help="update CHANGELOG.md from commit history")
+    parser.add_argument("--date", help="release date in ISO format")
     parser.add_argument("--module-prop", type=Path, default=ROOT / "module.prop")
     parser.add_argument("--header", type=Path, default=ROOT / "include/yinzero.h")
     args = parser.parse_args()
@@ -111,6 +134,8 @@ def main():
         code = None
         if args.apply:
             code = update_metadata(args.module_prop, args.header, version)
+            if args.changelog is not None:
+                update_changelog(args.changelog, version, messages, args.date)
         print(f"version={version}")
         print(f"bump={kind}")
         if code is not None:

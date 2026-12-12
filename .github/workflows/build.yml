@@ -1,4 +1,4 @@
-name: YinZero CI
+name: YinZero Build
 
 on:
   push:
@@ -8,9 +8,6 @@ on:
 
 permissions:
   contents: read
-
-env:
-  TELEGRAM_CHANNEL: "@ditzkrx6886"
 
 jobs:
   verify:
@@ -34,13 +31,6 @@ jobs:
           native_code=$(sed -n 's/^#define YZ_VERSION_CODE[[:space:]]*//p' include/yinzero.h)
           [[ "$version_code" =~ ^[0-9]+$ && "$native_code" == "$version_code" ]]
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-
-      - name: Notify build started
-        if: ${{ github.event_name != 'pull_request' }}
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python3 .github/scripts/notify_telegram.py started
 
       - name: Host tests and static checks
         run: |
@@ -75,11 +65,3 @@ jobs:
             dist/YinZero-Universal-${{ steps.package.outputs.version }}.zip.sha256
           if-no-files-found: error
           retention-days: 14
-
-      - name: Notify build finished
-        if: ${{ always() && github.event_name != 'pull_request' }}
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          JOB_STATUS: ${{ job.status }}
-        run: python3 .github/scripts/notify_telegram.py finished

@@ -134,19 +134,24 @@ make static-check
 Android cross-compilation, ELF verification, and ZIP packaging run in the
 `.github/workflows/build.yml` GitHub Actions workflow using NDK r27d. The
 verified ZIP and checksum are uploaded as a temporary workflow artifact; this
-build workflow does not create tags or releases. Push and manual runs send
-short Telegram status notifications when the `TELEGRAM_BOT_TOKEN` secret is
-configured; no Telegram credential is stored in the repository.
+build workflow only validates and packages; it does not create tags or
+releases.
 
-To publish a release, run `.github/workflows/release.yml` manually from `main`.
-It derives a major/minor/patch SemVer bump from conventional commit history since
-the previous tag (`BREAKING CHANGE`/`!` = major, `feat` = minor, otherwise
-patch), runs host checks and all four Android ABI builds, verifies the ZIP
-checksum, then commits the version metadata, tags it, and publishes the ZIP and
-checksum with GitHub-generated history-based release notes. Repository content
-write permission is limited to that release workflow; Telegram secrets are not
-used. If publishing fails after tagging, rerunning the workflow for that exact
-tag retries publication.
+After a successful `YinZero Build` on `main`, `.github/workflows/release.yml`
+automatically derives a major/minor/patch SemVer bump from conventional commit
+history (`BREAKING CHANGE`/`!` = major, `feat` = minor, otherwise patch), updates
+`module.prop`, native version constants, and `CHANGELOG.md`, rebuilds the package,
+commits the metadata, creates a tag, and publishes the GitHub Release marked
+`latest` with GitHub-generated history-based notes. It also supports manual
+dispatch for recovery. If a tag exists without a release, the workflow retries
+that release without creating a duplicate version. Enable Actions write access
+in repository settings so the release workflow's `GITHUB_TOKEN` can push the
+version commit/tag and publish the release.
+
+`.github/workflows/notify.yml` is separate from build and release. It reports
+Build and Release start/completion status to Telegram when the
+`TELEGRAM_BOT_TOKEN` secret is configured; no Telegram credential is stored in
+the repository.
 
 The native executables contain no `liblog` dependency, target 16 KiB-aligned
 ELF load segments, and are checked by `tests/test_lifecycle.py`. Host tests use
@@ -175,4 +180,6 @@ uninstall.sh                  quiet module-data cleanup
 tests/                        host behavior, shell, and Android ELF checks
 .github/scripts/release_version.py   history-based SemVer metadata updater
 .github/workflows/release.yml        separate release pipeline
+.github/workflows/notify.yml         separate Build/Release notifications
+CHANGELOG.md                         generated release history
 ```

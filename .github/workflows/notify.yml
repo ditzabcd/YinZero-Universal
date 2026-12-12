@@ -1,0 +1,40 @@
+name: YinZero Notifications
+
+on:
+  workflow_run:
+    workflows: ["YinZero Build", "YinZero Release"]
+    types: [requested, completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  telegram:
+    name: Telegram status
+    if: ${{ github.event.workflow_run.event != 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout notification script
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Send notification
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_CHANNEL: "@ditzkrx6886"
+          CI_WORKFLOW: ${{ github.event.workflow_run.name }}
+          CI_STATUS: ${{ github.event.workflow_run.conclusion || 'running' }}
+          CI_REF: ${{ github.event.workflow_run.head_branch }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+          CI_RUN_URL: ${{ github.event.workflow_run.html_url }}
+          CI_EVENT_ACTION: ${{ github.event.action }}
+        run: |
+          if [[ "$CI_EVENT_ACTION" == "requested" ]]; then
+            phase=started
+          else
+            phase=finished
+          fi
+          python3 .github/scripts/notify_telegram.py "$phase"

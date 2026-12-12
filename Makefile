@@ -100,7 +100,7 @@ package: verify-elf
 	mkdir -p build/pkg/META-INF/com/google/android dist
 	cp -f META-INF/com/google/android/update-binary build/pkg/META-INF/com/google/android/
 	cp -f META-INF/com/google/android/updater-script build/pkg/META-INF/com/google/android/
-	cp -f README.md module.prop system.prop customize.sh post-fs-data.sh service.sh action.sh uninstall.sh build/pkg/
+	cp -f README.md CHANGELOG.md module.prop system.prop customize.sh post-fs-data.sh service.sh action.sh uninstall.sh build/pkg/
 	for abi in $(ABIS); do \
 		mkdir -p "build/pkg/bin/$$abi"; \
 		cp -f "build/android/$$abi/yinzerod" "build/pkg/bin/$$abi/yinzerod"; \
