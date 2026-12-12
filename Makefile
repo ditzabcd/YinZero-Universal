@@ -43,6 +43,7 @@ test:
 	./build/host/yinzerod version
 	./build/host/yinzero-stub --version
 	python3 tests/test_lifecycle.py
+	python3 -B tests/test_notifications.py
 
 static-check:
 	mkdir -p build/static
@@ -58,16 +59,17 @@ static-check:
 verify-ndk:
 	@test -n "$(ANDROID_NDK_HOME)" || (echo "ANDROID_NDK_HOME is not set" && exit 1)
 	@test -d "$(NDK_TOOLCHAIN)" || (echo "NDK toolchain not found at $(NDK_TOOLCHAIN)" && exit 1)
+	@test -x "$(NDK_TOOLCHAIN)/clang" || (echo "NDK clang not found at $(NDK_TOOLCHAIN)/clang" && exit 1)
 	@echo "[NDK OK] $(ANDROID_NDK_HOME)"
 
 define BUILD_ABI_RULE
 build/android/$(1)/yinzerod: $(DAEMON_SRCS) $(HEADERS) Makefile
 	mkdir -p build/android/$(1)
-	$(NDK_TOOLCHAIN)/$(2)$(ANDROID_API)-clang $(NDK_CFLAGS) $(NDK_LDFLAGS) $(DAEMON_SRCS) -o $$@
+	PATH="$(NDK_TOOLCHAIN):$(PATH)" $(NDK_TOOLCHAIN)/$(2)$(ANDROID_API)-clang $(NDK_CFLAGS) $(NDK_LDFLAGS) $(DAEMON_SRCS) -o $$@
 
 build/android/$(1)/yinzero-stub: $(STUB_SRCS) $(HEADERS) Makefile
 	mkdir -p build/android/$(1)
-	$(NDK_TOOLCHAIN)/$(2)$(ANDROID_API)-clang $(NDK_CFLAGS) $(NDK_LDFLAGS) $(STUB_SRCS) -o $$@
+	PATH="$(NDK_TOOLCHAIN):$(PATH)" $(NDK_TOOLCHAIN)/$(2)$(ANDROID_API)-clang $(NDK_CFLAGS) $(NDK_LDFLAGS) $(STUB_SRCS) -o $$@
 endef
 
 $(eval $(call BUILD_ABI_RULE,arm64-v8a,aarch64-linux-android))
@@ -104,9 +106,10 @@ package: verify-elf
 		cp -f "build/android/$$abi/yinzero-stub" "build/pkg/bin/$$abi/yinzero-stub"; \
 		chmod 0755 "build/pkg/bin/$$abi/yinzerod" "build/pkg/bin/$$abi/yinzero-stub"; \
 	done
-	chmod 0755 build/pkg/*.sh
+	chmod 0755 build/pkg/*.sh build/pkg/META-INF/com/google/android/update-binary
 	chmod 0644 build/pkg/module.prop build/pkg/system.prop
 	find build/pkg -exec touch -h -t 202601010000.00 {} +
+	rm -f "dist/YinZero-Universal-$(VER_NAME).zip"
 	cd build/pkg && find . -type f | LC_ALL=C sort | zip -X -q ../../dist/YinZero-Universal-$(VER_NAME).zip -@
 	cd dist && sha256sum YinZero-Universal-$(VER_NAME).zip > YinZero-Universal-$(VER_NAME).zip.sha256
 	@echo "[PACKAGE OK] dist/YinZero-Universal-$(VER_NAME).zip"

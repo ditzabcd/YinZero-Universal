@@ -128,7 +128,9 @@ make static-check
 Android cross-compilation, ELF verification, and ZIP packaging run in the
 `.github/workflows/build.yml` GitHub Actions workflow using NDK r27d. The
 verified ZIP and checksum are uploaded as a temporary workflow artifact; this
-workflow does not push commits, tags, or releases.
+workflow does not push commits, tags, or releases. Push and manual runs send
+short Telegram status notifications when the `TELEGRAM_BOT_TOKEN` secret is
+configured; no Telegram credential is stored in the repository.
 
 The native executables contain no `liblog` dependency, target 16 KiB-aligned
 ELF load segments, and are checked by `tests/test_lifecycle.py`. Host tests use

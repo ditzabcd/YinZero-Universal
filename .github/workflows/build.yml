@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  TELEGRAM_CHANNEL: "@ditzkrx6886"
+
 jobs:
   verify:
     name: Host tests and Android package
@@ -16,6 +19,22 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Read package version
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version=//p' module.prop)
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Notify build started
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 .github/scripts/notify_telegram.py started
 
       - name: Host tests and static checks
         run: |
@@ -27,17 +46,34 @@ jobs:
         id: ndk
         with:
           ndk-version: r27d
-          local-cache: true
+          add-to-path: false
+          local-cache: false
 
       - name: Cross-compile and package
         run: make package
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
 
+      - name: Verify package checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c "YinZero-Universal-${{ steps.package.outputs.version }}.zip.sha256")
+
       - name: Upload verified ZIP and checksum
         uses: actions/upload-artifact@v4
         with:
-          name: YinZero-Universal
-          path: dist/*
+          name: YinZero-Universal-${{ steps.package.outputs.version }}
+          path: |
+            dist/YinZero-Universal-${{ steps.package.outputs.version }}.zip
+            dist/YinZero-Universal-${{ steps.package.outputs.version }}.zip.sha256
           if-no-files-found: error
           retention-days: 14
+
+      - name: Notify build finished
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          JOB_STATUS: ${{ job.status }}
+        run: python3 .github/scripts/notify_telegram.py finished
