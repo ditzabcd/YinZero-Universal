@@ -32,7 +32,7 @@ def lifecycle():
         run([BIN, *args], code)
     for arg in ("--version", "--help", "-v", "-h", "anything"):
         run([STUB, arg])
-    with tempfile.TemporaryDirectory(prefix="yinzero-", dir="/tmp/opencode") as temp:
+    with tempfile.TemporaryDirectory(prefix="yinzero-") as temp:
         root = Path(temp)
         mod = root / "data/adb/modules/yinzero"
         data = root / "data/adb/yinzero"

@@ -27,12 +27,22 @@ static void write_text(const char *path, const char *content) {
     fclose(fp);
 }
 
+static void make_temp_template(char *out, size_t cap, const char *prefix) {
+    const char *dir = getenv("TMPDIR");
+    if (dir == NULL || dir[0] == '\0') dir = "/tmp";
+    size_t len = strlen(dir);
+    int n = snprintf(out, cap, "%s%s%sXXXXXX", dir,
+                     dir[len - 1] == '/' ? "" : "/", prefix);
+    assert(n > 0 && (size_t)n < cap);
+}
+
 static void test_config_validation_and_recovery(void) {
-    char tmp_dir[] = "/tmp/opencode/yz_cfg_XXXXXX";
+    char tmp_dir[YZ_MAX_PATH];
+    make_temp_template(tmp_dir, sizeof(tmp_dir), "yz_cfg_");
     assert(mkdtemp(tmp_dir) != NULL);
 
-    char conf[YZ_MAX_PATH];
-    char bak[YZ_MAX_PATH];
+    char conf[YZ_MAX_PATH + 32];
+    char bak[YZ_MAX_PATH + 32];
     (void)snprintf(conf, sizeof(conf), "%s/yinzero.conf", tmp_dir);
     (void)snprintf(bak, sizeof(bak), "%s/yinzero.conf.bak", tmp_dir);
 
@@ -64,7 +74,8 @@ static void test_config_validation_and_recovery(void) {
 }
 
 static void test_metamodule_backends_and_empty_abort(void) {
-    char root_dir[] = "/tmp/opencode/yz_meta_XXXXXX";
+    char root_dir[YZ_MAX_PATH];
+    make_temp_template(root_dir, sizeof(root_dir), "yz_meta_");
     assert(mkdtemp(root_dir) != NULL);
 
     char dir_buf[YZ_MAX_PATH + 64];
@@ -102,7 +113,8 @@ static void test_metamodule_backends_and_empty_abort(void) {
 }
 
 static void test_aggressive_elf_stubbing_and_lifecycle(void) {
-    char root_dir[] = "/tmp/opencode/yz_root_XXXXXX";
+    char root_dir[YZ_MAX_PATH];
+    make_temp_template(root_dir, sizeof(root_dir), "yz_root_");
     assert(mkdtemp(root_dir) != NULL);
 
     char p1[YZ_MAX_PATH + 128];
