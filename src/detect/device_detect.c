@@ -110,16 +110,19 @@ static void detect_root_manager(yz_device_info_t *info) {
 
 }
 
-static yz_soc_vendor_t classify_soc(const char *platform, const char *hw, const char *soc_mfg) {
-    const char *fields[3] = { platform, hw, soc_mfg };
-    for (size_t i = 0; i < 3; i++) {
+static yz_soc_vendor_t classify_soc(const char *platform, const char *hw, const char *soc_mfg,
+                                    const char *soc_model) {
+    const char *fields[4] = { platform, hw, soc_mfg, soc_model };
+    for (size_t i = 0; i < 4; i++) {
         const char *s = fields[i];
         if (s == NULL || s[0] == '\0') {
             continue;
         }
         if (str_contains_ci(s, "qcom") || str_contains_ci(s, "qualcomm") ||
             str_contains_ci(s, "msm") || str_contains_ci(s, "sdm") ||
-            strncmp(s, "sm", 2) == 0 || str_contains_ci(s, "bengal") ||
+            (s[1] != '\0' && tolower((unsigned char)s[0]) == 's' &&
+             tolower((unsigned char)s[1]) == 'm' && isdigit((unsigned char)s[2])) ||
+            str_contains_ci(s, "bengal") ||
             str_contains_ci(s, "lahaina") || str_contains_ci(s, "taro") ||
             str_contains_ci(s, "kalama") || str_contains_ci(s, "pineapple")) {
             return YZ_SOC_QUALCOMM;
@@ -195,12 +198,16 @@ void yz_detect_device(const char *sys_root, yz_device_info_t *info) {
     (void)yz_prop_get(info, "ro.board.platform", info->soc_platform, sizeof(info->soc_platform));
     (void)yz_prop_get(info, "ro.hardware", hw, sizeof(hw));
     (void)yz_prop_get(info, "ro.soc.manufacturer", soc_mfg, sizeof(soc_mfg));
+    (void)yz_prop_get(info, "ro.soc.model", info->soc_model, sizeof(info->soc_model));
     (void)yz_prop_get(info, "ro.product.manufacturer", info->manufacturer, sizeof(info->manufacturer));
     (void)yz_prop_get(info, "ro.product.brand", info->brand, sizeof(info->brand));
 
-    info->soc_vendor = classify_soc(info->soc_platform, hw, soc_mfg);
+    info->soc_vendor = classify_soc(info->soc_platform, hw, soc_mfg, info->soc_model);
     if (info->soc_platform[0] == '\0' && hw[0] != '\0') {
         (void)snprintf(info->soc_platform, sizeof(info->soc_platform), "%s", hw);
+    }
+    if (info->soc_platform[0] == '\0' && info->soc_model[0] != '\0') {
+        (void)snprintf(info->soc_platform, sizeof(info->soc_platform), "%s", info->soc_model);
     }
 
     if (path_exists_rel(info->sys_root, "/proc/sys/kernel/printk", W_OK)) {

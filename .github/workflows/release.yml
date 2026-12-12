@@ -1,0 +1,112 @@
+name: YinZero Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: yinzero-release-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Verify, version, and publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the main branch
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "Run releases from main." >&2
+            exit 1
+          fi
+
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine release version
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --force --tags origin
+          latest_tag=$(git tag --list 'v[0-9]*' --sort=-version:refname | head -n 1)
+          [[ -n "$latest_tag" ]]
+          current=$(sed -n 's/^version=//p' module.prop)
+          [[ "$current" == "$latest_tag" ]]
+
+          if gh release view "$latest_tag" --json tagName >/dev/null 2>&1; then
+            git log "$latest_tag..HEAD" --format=%B%x00 > "$RUNNER_TEMP/release-commits"
+            python3 .github/scripts/release_version.py \
+              --messages-file "$RUNNER_TEMP/release-commits" --apply | tee -a "$GITHUB_OUTPUT"
+            printf 'notes_start=%s\n' "$latest_tag" >> "$GITHUB_OUTPUT"
+            printf 'recovery=false\n' >> "$GITHUB_OUTPUT"
+          else
+            # If publication failed after tagging, allow a retry of that exact commit.
+            [[ "$(git rev-parse HEAD)" == "$(git rev-parse "$latest_tag^{commit}")" ]]
+            previous_tag=$(git tag --list 'v[0-9]*' --sort=-version:refname | sed -n '2p')
+            [[ -n "$previous_tag" ]]
+            printf 'version=%s\n' "$latest_tag" >> "$GITHUB_OUTPUT"
+            printf 'bump=recovery\n' >> "$GITHUB_OUTPUT"
+            printf 'notes_start=%s\n' "$previous_tag" >> "$GITHUB_OUTPUT"
+            printf 'recovery=true\n' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Host tests and static checks
+        run: |
+          make test
+          make static-check
+
+      - name: Set up Android NDK
+        uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r27d
+          add-to-path: false
+          local-cache: false
+
+      - name: Cross-compile and package
+        run: make package
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+
+      - name: Verify release checksum
+        shell: bash
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c "YinZero-Universal-${VERSION}.zip.sha256")
+
+      - name: Commit version and create tag
+        if: ${{ steps.release.outputs.recovery != 'true' }}
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add module.prop include/yinzero.h
+          git commit -m "chore(release): ${VERSION}"
+          git tag -a "${VERSION}" -m "YinZero Universal ${VERSION}"
+          git push origin HEAD:main "refs/tags/${VERSION}"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          NOTES_START: ${{ steps.release.outputs.notes_start }}
+        run: |
+          set -euo pipefail
+          gh release create "$VERSION" \
+            "dist/YinZero-Universal-${VERSION}.zip" \
+            "dist/YinZero-Universal-${VERSION}.zip.sha256" \
+            --verify-tag \
+            --title "YinZero Universal ${VERSION}" \
+            --generate-notes \
+            --notes-start-tag "$NOTES_START"

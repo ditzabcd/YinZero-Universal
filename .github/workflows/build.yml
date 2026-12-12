@@ -2,6 +2,7 @@ name: YinZero CI
 
 on:
   push:
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
 
@@ -27,6 +28,11 @@ jobs:
           set -euo pipefail
           version=$(sed -n 's/^version=//p' module.prop)
           [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          native_version=$(sed -n 's/^#define YZ_VERSION_STR[[:space:]]*"\([^"]*\)"/\1/p' include/yinzero.h)
+          [[ "$native_version" == "$version" ]]
+          version_code=$(sed -n 's/^versionCode=//p' module.prop)
+          native_code=$(sed -n 's/^#define YZ_VERSION_CODE[[:space:]]*//p' include/yinzero.h)
+          [[ "$version_code" =~ ^[0-9]+$ && "$native_code" == "$version_code" ]]
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
       - name: Notify build started

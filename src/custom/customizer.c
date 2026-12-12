@@ -37,32 +37,10 @@ static void clean_dir_contents(const char *dir_path, yz_apply_stats_t *stats) {
 }
 
 void yz_customizer_run(const yz_device_info_t *dev, const yz_config_t *cfg, yz_apply_stats_t *stats) {
-    if (dev == NULL || cfg == NULL || cfg->enabled == 0) {
-        return;
-    }
-
-    if (cfg->clean_stale_logs) {
-        const char *stale_dirs[] = {
-            "/data/mtklog",
-            "/data/vendor/mtklog",
-            "/data/vendor/dmesg",
-            "/data/vendor/ramdump",
-            "/data/ylog",
-            "/data/slog"
-        };
-        char resolved[YZ_MAX_PATH];
-        for (size_t i = 0; i < sizeof(stale_dirs) / sizeof(stale_dirs[0]); i++) {
-            yz_resolve_path(dev->sys_root, stale_dirs[i], resolved, sizeof(resolved));
-            clean_dir_contents(resolved, stats);
-        }
-
-        if (!cfg->preserve_crash_logs) {
-            yz_resolve_path(dev->sys_root, "/data/system/dropbox", resolved, sizeof(resolved));
-            clean_dir_contents(resolved, stats);
-            yz_resolve_path(dev->sys_root, "/data/tombstones", resolved, sizeof(resolved));
-            clean_dir_contents(resolved, stats);
-        }
-    }
+    /* Legacy cleanup setting is ignored; diagnostic and vendor data are preserved. */
+    (void)dev;
+    (void)cfg;
+    (void)stats;
 }
 
 void yz_uninstall_cleanup(const yz_device_info_t *dev, const char *data_dir) {

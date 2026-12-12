@@ -60,23 +60,34 @@ def lifecycle():
         write(root / "system/bin/atrace", "original", True)
         write(root / "system/bin/logd", "original daemon", True)
         write(mod / "bin/yinzero-stub", "invalid ELF", True)
+        write(root / "vendor/bin/simpleperf", "original simpleperf", True)
         run([BIN, "customize", *args])
         assert (mod / "skip_mount").exists()
         shutil.copy2(STUB, mod / "bin/yinzero-stub")
         run([BIN, "customize", *args])
         assert not (mod / "skip_mount").exists()
         assert not (mod / "system/bin/logd").exists()
-        run([mod / "system/bin/atrace", "--help"])
+        assert not (mod / "system/bin/atrace").exists()
+        assert (root / "system/bin/atrace").read_text() == "original"
+        simpleperf = mod / "system/vendor/bin/simpleperf"
+        run([simpleperf, "--help"])
         # Stale payload replaced atomically; a destination symlink never writes outside.
         outside = root / "outside"
         outside.write_text("untouched")
-        (mod / "system/bin/atrace").unlink()
-        (mod / "system/bin/atrace").symlink_to(outside)
+        simpleperf.unlink()
+        simpleperf.symlink_to(outside)
         run([BIN, "customize", *args])
         assert outside.read_text() == "untouched"
-        assert not (mod / "system/bin/atrace").is_symlink()
+        assert not simpleperf.is_symlink()
         config = data / "yinzero.conf"
         assert config.stat().st_mode & 0o777 == 0o600
+        defaults = config.read_text()
+        assert "preserve_crash_logs=1\n" in defaults
+        assert "printk_level=5\n" in defaults
+        assert "disable_ftrace=0\n" in defaults
+        assert "disable_ramdumps=0\n" in defaults
+        assert "wakelock_opt=0\n" in defaults
+        assert "clean_stale_logs=0\n" in defaults
         before = config.stat().st_mtime_ns
         write(data / "yinzero.log", "legacy")
         write(data / "yinzero.log.old", "legacy")
@@ -86,10 +97,44 @@ def lifecycle():
         assert (data / ".boot_guard").exists()
         assert config.stat().st_mtime_ns == before
         assert not list(data.glob("*.log*"))
-        # Optional executable unavailable => skip; failing/noisy executable => stay silent.
-        write(root / "system/build.prop", "init.svc.logd=running\n")
-        write(root / "system/bin/stop", "#!/bin/sh\necho noisy\necho error >&2\nexit 1\n", True)
+        # Even a legacy aggressive config must preserve diagnostics and wake sources.
+        write(data / "system/dropbox/entry", "dropbox diagnostic")
+        write(data / "tombstones/tombstone_01", "native crash")
+        write(data / "vendor/ramdump/dump", "ramdump")
+        write(data / "mtklog/old.log", "stale logger output")
+        write(data / "system/packages.list", "com.example.app 10001 0 /data/user/0/com.example.app\n")
+        config.write_text(defaults.replace("aggressive_mode=0", "aggressive_mode=1")
+                          .replace("preserve_crash_logs=1", "preserve_crash_logs=0")
+                          .replace("disable_ramdumps=0", "disable_ramdumps=1")
+                          .replace("disable_ftrace=0", "disable_ftrace=1")
+                          .replace("wakelock_opt=0", "wakelock_opt=1")
+                          .replace("clean_stale_logs=0", "clean_stale_logs=1"))
+        write(root / "sys/module/subsystem_restart/parameters/enable_ramdumps", "1\n")
+        write(root / "sys/module/ramoops/parameters/dump_oops", "1\n")
+        write(root / "sys/kernel/tracing/tracing_on", "1\n")
+        wakeup = root / "sys/class/wakeup/wakeup0"
+        write(wakeup / "name", "example-device\n")
+        write(wakeup / "total_time_ms", "999999\n")
+        write(wakeup / "device/power/wakeup", "enabled\n")
+        marker = root / "side-effect"
+        write(root / "system/bin/cmd", f"#!/bin/sh\n: > '{marker}'\n", True)
+        write(root / "system/bin/appops", f"#!/bin/sh\n: > '{marker}'\n", True)
+        write(root / "system/bin/stop", f"#!/bin/sh\n: > '{marker}'\n", True)
         run([BIN, "service", *args])
+        assert not marker.exists()  # No service stops or blanket AppOps changes.
+        assert (data / "system/dropbox/entry").read_text() == "dropbox diagnostic"
+        assert (data / "tombstones/tombstone_01").read_text() == "native crash"
+        assert (data / "vendor/ramdump/dump").read_text() == "ramdump"
+        assert (data / "mtklog/old.log").read_text() == "stale logger output"
+        assert (root / "sys/module/subsystem_restart/parameters/enable_ramdumps").read_text() == "1\n"
+        assert (root / "sys/module/ramoops/parameters/dump_oops").read_text() == "1\n"
+        assert (root / "sys/kernel/tracing/tracing_on").read_text() == "1\n"
+        assert (wakeup / "device/power/wakeup").read_text() == "enabled\n"
+        run([BIN, "action", *args])
+        assert not marker.exists()  # The explicit wake-lock option still has no side effects.
+        assert (wakeup / "device/power/wakeup").read_text() == "enabled\n"
+        # No diagnostic service stop is attempted even when init reports it running.
+        write(root / "system/build.prop", "init.svc.logd=running\n")
         assert not (data / ".boot_guard").exists()  # Late-start service disarms after a normal pass.
         run([BIN, "service", *args])
         assert not (data / ".boot_guard").exists()
@@ -110,7 +155,7 @@ def lifecycle():
         run([BIN, "uninstall", *args])
         assert not data.exists()
         assert (root / "system/bin/logd").read_text() == "original daemon"
-        assert (mod / "system/bin/atrace").exists()  # Manager owns overlay removal.
+        assert simpleperf.exists()  # Manager owns overlay removal.
     print("PASS: quiet CLI/stub/hooks, mount preflight, real ELF, boot guard, fallbacks, removal")
 
 

@@ -14,17 +14,18 @@ void yz_config_set_defaults(yz_config_t *cfg) {
     }
     memset(cfg, 0, sizeof(*cfg));
     cfg->enabled = 1;
-    cfg->aggressive_mode = 1;
+    cfg->aggressive_mode = 0;
     cfg->stub_binaries = 1;
-    cfg->preserve_crash_logs = 0;
+    cfg->preserve_crash_logs = 1;
     cfg->trim_kernel_printk = 1;
-    cfg->printk_level = 0;
-    cfg->disable_ftrace = 1;
-    cfg->disable_ramdumps = 1;
-    /* Device-wide wakeup/AppOps changes require explicit opt-in. */
+    /* Keep warning/error messages visible and preserve trace/crash facilities. */
+    cfg->printk_level = 5;
+    cfg->disable_ftrace = 0;
+    cfg->disable_ramdumps = 0;
+    /* Legacy wake-lock controls remain disabled and are ignored at runtime. */
     cfg->wakelock_opt = 0;
     cfg->wakelock_threshold_ms = 5000;
-    cfg->clean_stale_logs = 1;
+    cfg->clean_stale_logs = 0;
 }
 
 yz_status_t yz_config_validate(const yz_config_t *cfg) {

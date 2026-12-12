@@ -48,10 +48,18 @@ static void test_config_validation_and_recovery(void) {
 
     yz_config_t cfg;
     yz_config_set_defaults(&cfg);
-    assert(cfg.aggressive_mode == 1);
+    assert(cfg.aggressive_mode == 0);
     assert(cfg.stub_binaries == 1);
-    assert(cfg.printk_level == 0);
+    assert(cfg.preserve_crash_logs == 1);
+    assert(cfg.printk_level == 5);
+    assert(cfg.disable_ftrace == 0);
+    assert(cfg.disable_ramdumps == 0);
+    assert(cfg.wakelock_opt == 0);
+    assert(cfg.clean_stale_logs == 0);
     assert(yz_config_validate(&cfg) == YZ_OK);
+    cfg.printk_level = 4;
+    assert(yz_config_validate(&cfg) == YZ_OK); /* Legacy config remains readable. */
+    cfg.printk_level = 5;
     assert(yz_config_save_atomic(conf, &cfg) == YZ_OK);
     assert(yz_config_save_atomic(bak, &cfg) == YZ_OK);
 
@@ -59,18 +67,61 @@ static void test_config_validation_and_recovery(void) {
 
     yz_config_t recovered;
     assert(yz_config_load_with_recovery(conf, bak, &recovered) == YZ_OK);
-    assert(recovered.printk_level == 0); /* out-of-int-range value rejected, backup used */
+    assert(recovered.printk_level == 5); /* out-of-int-range value rejected, backup used */
 
     write_text(conf, "printk_level=999\ncorrupted_entry\n");
 
     assert(yz_config_load_with_recovery(conf, bak, &recovered) == YZ_OK);
-    assert(recovered.aggressive_mode == 1);
+    assert(recovered.aggressive_mode == 0);
     assert(recovered.stub_binaries == 1);
 
     (void)unlink(conf);
     (void)unlink(bak);
     (void)rmdir(tmp_dir);
     printf("[PASS] test_config_validation_and_recovery\n");
+}
+
+static void test_capability_based_device_detection(void) {
+    char root[YZ_MAX_PATH];
+    make_temp_template(root, sizeof(root), "yz_detect_");
+    assert(mkdtemp(root) != NULL);
+
+    char path[YZ_MAX_PATH + 128];
+    (void)snprintf(path, sizeof(path), "%s/system", root);
+    mkdir_p(path);
+    (void)snprintf(path, sizeof(path), "%s/proc/sys/kernel", root);
+    mkdir_p(path);
+    (void)snprintf(path, sizeof(path), "%s/sys/kernel/tracing", root);
+    mkdir_p(path);
+    (void)snprintf(path, sizeof(path), "%s/sys/class", root);
+    mkdir_p(path);
+    (void)snprintf(path, sizeof(path), "%s/system/build.prop", root);
+    write_text(path, "ro.build.version.sdk=35\nro.build.version.release=15\n"
+                     "ro.board.platform=unknown-board\nro.soc.model=SM8550\n"
+                     "ro.product.manufacturer=Example\n");
+    (void)snprintf(path, sizeof(path), "%s/proc/sys/kernel/printk", root);
+    write_text(path, "7 4 1 7\n");
+    (void)snprintf(path, sizeof(path), "%s/sys/kernel/tracing/tracing_on", root);
+    write_text(path, "1\n");
+    (void)snprintf(path, sizeof(path), "%s/sys/class/wakeup", root);
+    mkdir_p(path);
+
+    yz_device_info_t dev;
+    yz_detect_device(root, &dev);
+    assert(dev.sdk_version == 35);
+    assert(strcmp(dev.android_release, "15") == 0);
+    assert(dev.soc_vendor == YZ_SOC_QUALCOMM);
+    assert(strcmp(dev.soc_model, "SM8550") == 0);
+    assert(strcmp(dev.manufacturer, "Example") == 0);
+    assert(dev.arch[0] != '\0' && dev.kernel_release[0] != '\0');
+    assert((dev.capabilities & YZ_CAP_SYSCTL_PRINTK) != 0);
+    assert((dev.capabilities & YZ_CAP_FTRACE) != 0);
+    assert((dev.capabilities & YZ_CAP_WAKEUP_SYSFS) != 0);
+
+    char rm_cmd[YZ_MAX_PATH + 32];
+    (void)snprintf(rm_cmd, sizeof(rm_cmd), "rm -rf %s", root);
+    assert(system(rm_cmd) == 0);
+    printf("[PASS] test_capability_based_device_detection\n");
 }
 
 static void test_metamodule_backends_and_empty_abort(void) {
@@ -153,8 +204,20 @@ static void test_aggressive_elf_stubbing_and_lifecycle(void) {
     (void)snprintf(p2, sizeof(p2), "%s/atrace", p1);
     write_text(p2, "ORIG_ATRACE");
     assert(chmod(p2, 0755) == 0);
+    (void)snprintf(p2, sizeof(p2), "%s/bugreport", p1);
+    write_text(p2, "ORIG_BUGREPORT");
+    assert(chmod(p2, 0755) == 0);
+    (void)snprintf(p2, sizeof(p2), "%s/dmesg", p1);
+    write_text(p2, "ORIG_DMESG");
+    assert(chmod(p2, 0755) == 0);
     (void)snprintf(p2, sizeof(p2), "%s/simpleperf", p1);
     assert(symlink("toybox", p2) == 0); /* Never replace a multicall symlink. */
+
+    (void)snprintf(p1, sizeof(p1), "%s/product/bin", root_dir);
+    mkdir_p(p1);
+    (void)snprintf(p2, sizeof(p2), "%s/simpleperf", p1);
+    write_text(p2, "ORIG_SIMPLEPERF");
+    assert(chmod(p2, 0755) == 0);
 
     (void)snprintf(p1, sizeof(p1), "%s/vendor/bin", root_dir);
     mkdir_p(p1);
@@ -189,7 +252,7 @@ static void test_aggressive_elf_stubbing_and_lifecycle(void) {
     yz_apply_stats_t stats;
     memset(&stats, 0, sizeof(stats));
     yz_logger_stub_all_binaries(&dev, &cfg, moddir, &stats);
-    assert(stats.binaries_stubbed == 1); /* Optional atrace only; no init-daemon stubs. */
+    assert(stats.binaries_stubbed == 1); /* Only the optional regular simpleperf executable. */
 
     (void)snprintf(p2, sizeof(p2), "%s/system/bin/logd", moddir);
     assert(access(p2, F_OK) != 0);
@@ -198,9 +261,15 @@ static void test_aggressive_elf_stubbing_and_lifecycle(void) {
     (void)snprintf(p2, sizeof(p2), "%s/system/vendor/bin/mobile_log_d", moddir);
     assert(access(p2, F_OK) != 0);
     (void)snprintf(p2, sizeof(p2), "%s/system/bin/atrace", moddir);
-    assert(access(p2, X_OK) == 0);
+    assert(access(p2, F_OK) != 0); /* Android tracing remains available. */
+    (void)snprintf(p2, sizeof(p2), "%s/system/bin/bugreport", moddir);
+    assert(access(p2, F_OK) != 0);
+    (void)snprintf(p2, sizeof(p2), "%s/system/bin/dmesg", moddir);
+    assert(access(p2, F_OK) != 0);
     (void)snprintf(p2, sizeof(p2), "%s/system/bin/simpleperf", moddir);
     assert(access(p2, F_OK) != 0);
+    (void)snprintf(p2, sizeof(p2), "%s/system/product/bin/simpleperf", moddir);
+    assert(access(p2, X_OK) == 0);
     (void)snprintf(p2, sizeof(p2), "%s/system/bin/sh", moddir);
     assert(access(p2, F_OK) != 0);
 
@@ -208,8 +277,16 @@ static void test_aggressive_elf_stubbing_and_lifecycle(void) {
     (void)snprintf(p2, sizeof(p2), "%s/skip_mount", moddir);
     assert(access(p2, F_OK) != 0); /* skip_mount removed because overlay stubs exist */
 
+    cfg.printk_level = 0; /* Legacy aggressive threshold is clamped to warnings. */
     yz_logger_apply_early(&dev, &cfg, &stats);
     assert(stats.sysfs_applied >= 1);
+    (void)snprintf(p2, sizeof(p2), "%s/proc/sys/kernel/printk", root_dir);
+    FILE *printk = fopen(p2, "r");
+    assert(printk != NULL);
+    char printk_value[64] = {0};
+    assert(fgets(printk_value, sizeof(printk_value), printk) != NULL);
+    assert(fclose(printk) == 0);
+    assert(strcmp(printk_value, "5 0 0 0\n") == 0);
 
     yz_uninstall_cleanup(&dev, datadir);
     assert(access(datadir, F_OK) != 0);
@@ -222,8 +299,9 @@ static void test_aggressive_elf_stubbing_and_lifecycle(void) {
 
 int main(void) {
     test_config_validation_and_recovery();
+    test_capability_based_device_detection();
     test_metamodule_backends_and_empty_abort();
     test_aggressive_elf_stubbing_and_lifecycle();
-    printf("=== All YinZero Universal Aggressive tests passed ===\n");
+    printf("=== All YinZero Universal safety tests passed ===\n");
     return 0;
 }

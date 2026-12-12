@@ -73,6 +73,7 @@ typedef struct {
     char arch[32];
     yz_soc_vendor_t soc_vendor;
     char soc_platform[64];
+    char soc_model[64];
     char manufacturer[64];
     char brand[64];
     yz_root_mgr_t root_mgr;
@@ -139,14 +140,14 @@ bool yz_sysfs_write_str(const char *sys_root, const char *abs_path, const char *
 void yz_metamodule_detect(const char *sys_root, yz_device_info_t *info);
 yz_status_t yz_metamodule_prepare_stage(const yz_device_info_t *dev, const char *moddir);
 
-/* Native aggressive logger & binary stubber */
+/* Safe logger controls and optional command-line tool stubbing. */
 bool yz_is_essential_runtime_binary(const char *bin_name);
 void yz_logger_stub_all_binaries(const yz_device_info_t *dev, const yz_config_t *cfg,
                                   const char *moddir, yz_apply_stats_t *stats);
 void yz_logger_apply_early(const yz_device_info_t *dev, const yz_config_t *cfg, yz_apply_stats_t *stats);
 void yz_logger_apply_late(const yz_device_info_t *dev, const yz_config_t *cfg, yz_apply_stats_t *stats);
 
-/* Native aggressive wakelock optimizer */
+/* Legacy wakelock API retained as a safe no-op for config compatibility. */
 bool yz_is_essential_system_package(const char *pkg);
 void yz_wakelock_optimize(const yz_device_info_t *dev, const yz_config_t *cfg, yz_apply_stats_t *stats);
 void yz_wakelock_restore_all(const yz_device_info_t *dev);

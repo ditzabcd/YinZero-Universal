@@ -12,8 +12,7 @@ bool yz_is_essential_runtime_binary(const char *name) {
     if (name == NULL || name[0] == '\0') return true;
     /* Only these optional command-line tools are eligible for an exit stub.
      * In particular logwrapper executes its arguments and logcat can be a daemon. */
-    const char *tools[] = { "atrace", "simpleperf", "bugreport", "bugreportz", "dmesg",
-                            "logpersist.cat" };
+    const char *tools[] = { "simpleperf" };
     for (size_t i = 0; i < sizeof(tools) / sizeof(tools[0]); i++) {
         if (strcmp(name, tools[i]) == 0) return false;
     }
@@ -88,7 +87,7 @@ void yz_logger_stub_all_binaries(const yz_device_info_t *dev, const yz_config_t 
     (void)snprintf(source, sizeof(source), "%s/bin/yinzero-stub", moddir);
     if (!valid_stub(source)) return;
     const char *partitions[] = { "system", "vendor", "system_ext", "product", "odm" };
-    const char *tools[] = { "atrace", "simpleperf", "bugreport", "bugreportz", "dmesg", "logpersist.cat" };
+    const char *tools[] = { "simpleperf" };
     for (size_t p = 0; p < sizeof(partitions) / sizeof(partitions[0]); p++) {
         char dir[YZ_MAX_PATH + 64];
         (void)snprintf(dir, sizeof(dir), "%s/system", moddir);
@@ -126,52 +125,19 @@ void yz_logger_apply_early(const yz_device_info_t *dev, const yz_config_t *cfg, 
     if (dev == NULL || cfg == NULL || !cfg->enabled) return;
     if (cfg->trim_kernel_printk && (dev->capabilities & YZ_CAP_SYSCTL_PRINTK)) {
         char level[32];
-        (void)snprintf(level, sizeof(level), "%d 0 0 0", cfg->printk_level);
+        int console_level = cfg->printk_level < 5 ? 5 : cfg->printk_level;
+        (void)snprintf(level, sizeof(level), "%d 0 0 0", console_level);
         try_node(dev, "/proc/sys/kernel/printk", level, stats);
         try_node(dev, "/proc/sys/kernel/printk_devkmsg", "off", stats);
         try_node(dev, "/sys/module/printk/parameters/ignore_loglevel", "0", stats);
     }
-    if (cfg->disable_ftrace && (dev->capabilities & YZ_CAP_FTRACE)) {
-        try_node(dev, "/sys/kernel/tracing/tracing_on", "0", stats);
-        try_node(dev, "/sys/kernel/debug/tracing/tracing_on", "0", stats);
-    }
-    if (cfg->disable_ramdumps && (dev->capabilities & YZ_CAP_RAMDUMPS)) {
-        try_node(dev, "/sys/module/subsystem_restart/parameters/enable_ramdumps", "0", stats);
-        try_node(dev, "/sys/module/ramoops/parameters/dump_oops", "0", stats);
-    }
-    /* Probe documented controls, never write to a diagnostic report or unknown node. */
-    const char *nodes[] = {
-        "/sys/module/binder/parameters/debug_mask",
-        "/sys/module/binder_alloc/parameters/debug_mask",
-        "/sys/module/drm/parameters/debug",
-        "/sys/module/mtk_printk_ctrl/parameters/enable",
-        "/sys/module/kgsl_3d0/parameters/log_level_cmd",
-        "/sys/module/kgsl_3d0/parameters/log_level_ctxt",
-        "/sys/module/kgsl_3d0/parameters/log_level_drv",
-        "/sys/module/kgsl_3d0/parameters/log_level_mem",
-        "/sys/module/kgsl_3d0/parameters/log_level_pwr"
-    };
-    for (size_t i = 0; i < sizeof(nodes) / sizeof(nodes[0]); i++) try_node(dev, nodes[i], "0", stats);
+    /* Crash dumps, tracing, Binder diagnostics, and vendor controls stay untouched. */
     /* system.prop is the sole property table, loaded by the manager; no fork per property. */
 }
 
 void yz_logger_apply_late(const yz_device_info_t *dev, const yz_config_t *cfg, yz_apply_stats_t *stats) {
-    if (dev == NULL || cfg == NULL || !cfg->enabled || !cfg->aggressive_mode) return;
-    const char *services[] = { "logd", "logcatd", "tombstoned", "debuggerd", "debuggerd64",
-        "incidentd", "traced", "traced_probes", "traced_perf", "heapprofd", "profcollectd",
-        "diag_mdlog", "cnss_diag", "mobile_log_d", "emdlogger1", "emdlogger2", "emdlogger3",
-        "emdlogger4", "emdlogger5", "connsyslogger", "slogmodem", "ylog", "exynos_logd" };
-    char stop[YZ_MAX_PATH];
-    yz_resolve_path(dev->sys_root, "/system/bin/stop", stop, sizeof(stop));
-    if (access(stop, X_OK) != 0) return;
-    for (size_t i = 0; i < sizeof(services) / sizeof(services[0]); i++) {
-        if (cfg->preserve_crash_logs && (strcmp(services[i], "tombstoned") == 0 ||
-            strncmp(services[i], "debuggerd", 9) == 0)) continue;
-        char prop[96], state[32];
-        (void)snprintf(prop, sizeof(prop), "init.svc.%s", services[i]);
-        if (!yz_prop_get(dev, prop, state, sizeof(state)) || strcmp(state, "running") != 0) continue;
-        char *const args[] = { stop, (char *)services[i], NULL };
-        if (yz_run_quiet(args) && stats != NULL) stats->services_stopped++;
-    }
-    /* init owns service lifetime: SIGKILL by comm could cause restart storms or PID races. */
+    /* Keep Android/vendor logging, crash, incident, and tracing services available. */
+    (void)dev;
+    (void)cfg;
+    (void)stats;
 }

@@ -44,6 +44,7 @@ test:
 	./build/host/yinzero-stub --version
 	python3 tests/test_lifecycle.py
 	python3 -B tests/test_notifications.py
+	python3 -B tests/test_release_version.py
 
 static-check:
 	mkdir -p build/static

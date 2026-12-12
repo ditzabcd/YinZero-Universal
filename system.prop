@@ -1,14 +1,5 @@
 # Loaded once by the root manager. No property-service calls in post-fs-data.
-# Android liblog minimum priority: SILENT. Unsupported consumers may ignore this.
-log.tag=S
-persist.log.tag=S
-ro.logd.kernel=false
-ro.logd.auditd=false
-ro.logd.auditd.dmesg=false
-ro.logd.auditd.events=false
-persist.traced.enable=0
-persist.traced_perf.enable=0
-debug.hwui.level=0
-debug.egl.profiler=0
-# Zero buffer sizes are deliberately omitted: Android can reset them to defaults.
-# Vendor flags are not invented on devices where their semantics are unknown.
+# Retain warnings, errors, and fatal messages while suppressing lower priorities.
+log.tag=W
+persist.log.tag=W
+# Kernel, audit, crash, tracing, and vendor-specific properties are left untouched.
