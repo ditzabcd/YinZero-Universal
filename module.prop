@@ -1,6 +1,6 @@
 id=yinzero
 name=YinZero Universal
-version=v8.1.1
-versionCode=84
+version=v8.2.0
+versionCode=85
 author=ditzx
 description=Lightweight native C11 zero-log module with delegated KernelSU/APatch metamodule mounting, Magisk fallback, silent one-shot hooks and capability-based controls. Android 5+; ARM/ARM64/x86/x86_64.

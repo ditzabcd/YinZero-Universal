@@ -1,5 +1,9 @@
 # Changelog
 
+## v8.2.0 - 2026-12-13
+
+- feat: add manual-only shell X6886 Extreme variant
+
 ## v8.1.1 - 2026-12-13
 
 - fix: show device detection and apply silent logging controls
