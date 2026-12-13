@@ -2,7 +2,7 @@ name: YinZero Notifications
 
 on:
   workflow_run:
-    workflows: ["YinZero Build", "YinZero Release"]
+    workflows: ["YinZero Build", "YinZero Release", "YinZero X6886 Build", "YinZero X6886 Release"]
     types: [requested, completed]
     branches: [main]
 

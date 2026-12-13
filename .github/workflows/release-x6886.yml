@@ -1,0 +1,69 @@
+name: YinZero X6886 Release
+
+on:
+  workflow_run:
+    workflows: ["YinZero X6886 Build"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yinzero-x6886-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_NO_UPDATE_NOTIFIER: '1'
+      GH_NO_EXTENSION_UPDATE_NOTIFIER: '1'
+      GH_TELEMETRY: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Read independent X6886 release version
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version=//p' variants/x6886/module.prop)
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="x6886-${version}"
+          # API failures must fail the job, rather than masquerading as a missing release.
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -Fxq "$tag" <<< "$tags"; then
+            echo 'skip=true' >> "$GITHUB_OUTPUT"
+          else
+            printf 'version=%s\ntag=%s\n' "$version" "$tag" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        if: ${{ steps.version.outputs.skip != 'true' }}
+        with:
+          name: YinZero-X6886-Extreme
+          path: dist
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+      - name: Verify and publish the tested X6886 ZIP
+        if: ${{ steps.version.outputs.skip != 'true' }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c "YinZero-X6886-Extreme-${VERSION}.zip.sha256")
+          gh release create "$TAG" \
+            "dist/YinZero-X6886-Extreme-${VERSION}.zip" \
+            "dist/YinZero-X6886-Extreme-${VERSION}.zip.sha256" \
+            --target "$TARGET_SHA" \
+            --title "YinZero X6886 Extreme ${VERSION}" \
+            --notes-file variants/x6886/CHANGELOG.md \
+            --latest=false

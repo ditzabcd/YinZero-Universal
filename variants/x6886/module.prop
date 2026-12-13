@@ -1,0 +1,6 @@
+id=yinzero_x6886
+name=YinZero X6886 Extreme
+version=v1.0.0
+versionCode=1
+author=ditzz
+description=Manual Action-only firmware logger controls for Infinix X6886 / XOS 15. No boot daemon; reduces crash diagnostics.

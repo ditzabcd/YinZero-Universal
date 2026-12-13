@@ -1,5 +1,10 @@
 # YinZero Universal
 
+The independent shell-only **X6886 / XOS 15 Extreme** variant lives in
+[`variants/x6886`](variants/x6886/README.md). It has its own module ID and ZIP;
+it requires an active metamodule and must not be enabled alongside Universal.
+Logger checks and stops run only from manual Action, with no boot hooks or resident process.
+
 YinZero is a small, native-C Android root **module** that reduces selected
 Android/kernel logging. By default it requests silent Android tags and stops
 `logd` through Android init; this reduces Android diagnostic and crash-log

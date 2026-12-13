@@ -1,0 +1,40 @@
+name: YinZero X6886 Build
+
+on:
+  push:
+    paths:
+      - 'variants/x6886/**'
+      - 'tests/test_x6886.py'
+      - '.github/scripts/package_x6886.py'
+      - '.github/workflows/build-x6886.yml'
+      - '.github/workflows/release-x6886.yml'
+  pull_request:
+    paths:
+      - 'variants/x6886/**'
+      - 'tests/test_x6886.py'
+      - '.github/scripts/package_x6886.py'
+      - '.github/workflows/build-x6886.yml'
+      - '.github/workflows/release-x6886.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell behavior and device rejection tests
+        run: python3 -B tests/test_x6886.py
+      - name: ShellCheck
+        run: shellcheck -s sh -S warning -e SC1090,SC1091 variants/x6886/*.sh variants/x6886/stubs/logcat variants/x6886/META-INF/com/google/android/update-binary
+      - name: Package and verify shell-only ZIP
+        run: python3 -B .github/scripts/package_x6886.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YinZero-X6886-Extreme
+          path: |
+            dist/YinZero-X6886-Extreme-*.zip
+            dist/YinZero-X6886-Extreme-*.zip.sha256
+          if-no-files-found: error

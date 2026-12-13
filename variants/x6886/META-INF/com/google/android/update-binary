@@ -1,0 +1,12 @@
+#!/sbin/sh
+# Variables below are consumed by the root manager installer.
+# shellcheck disable=SC2034
+umask 022
+OUTFD=$2
+ZIPFILE=$3
+ui_print() { printf 'ui_print %s\nui_print\n' "$*" > "/proc/self/fd/$OUTFD"; }
+[ -f /data/adb/magisk/util_functions.sh ] || {
+  ui_print 'Use the KernelSU/APatch module manager in booted Android.'; exit 1;
+}
+. /data/adb/magisk/util_functions.sh
+install_module

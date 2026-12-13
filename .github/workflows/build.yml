@@ -3,7 +3,17 @@ name: YinZero Build
 on:
   push:
     branches: ["**"]
+    paths-ignore:
+      - 'variants/x6886/**'
+      - 'tests/test_x6886.py'
+      - '.github/scripts/*x6886*'
+      - '.github/workflows/*x6886*'
   pull_request:
+    paths-ignore:
+      - 'variants/x6886/**'
+      - 'tests/test_x6886.py'
+      - '.github/scripts/*x6886*'
+      - '.github/workflows/*x6886*'
   workflow_dispatch:
 
 permissions:
