@@ -26,6 +26,7 @@ void yz_config_set_defaults(yz_config_t *cfg) {
     cfg->wakelock_opt = 0;
     cfg->wakelock_threshold_ms = 5000;
     cfg->clean_stale_logs = 0;
+    cfg->disable_logd = 1;
 }
 
 yz_status_t yz_config_validate(const yz_config_t *cfg) {
@@ -43,6 +44,7 @@ yz_status_t yz_config_validate(const yz_config_t *cfg) {
     if (cfg->wakelock_opt < 0 || cfg->wakelock_opt > 1) return YZ_ERR_INVALID;
     if (cfg->wakelock_threshold_ms < 1000 || cfg->wakelock_threshold_ms > 3600000) return YZ_ERR_INVALID;
     if (cfg->clean_stale_logs < 0 || cfg->clean_stale_logs > 1) return YZ_ERR_INVALID;
+    if (cfg->disable_logd < 0 || cfg->disable_logd > 1) return YZ_ERR_INVALID;
     return YZ_OK;
 }
 
@@ -115,6 +117,7 @@ static yz_status_t parse_config_file(const char *path, yz_config_t *out_cfg) {
         else if (strcmp(key, "wakelock_opt") == 0) tmp.wakelock_opt = iv;
         else if (strcmp(key, "wakelock_threshold_ms") == 0) tmp.wakelock_threshold_ms = iv;
         else if (strcmp(key, "clean_stale_logs") == 0) tmp.clean_stale_logs = iv;
+        else if (strcmp(key, "disable_logd") == 0) tmp.disable_logd = iv;
     }
     fclose(fp);
 
@@ -157,7 +160,8 @@ yz_status_t yz_config_save_atomic(const char *path, const yz_config_t *cfg) {
             "disable_ramdumps=%d\n"
             "wakelock_opt=%d\n"
             "wakelock_threshold_ms=%d\n"
-            "clean_stale_logs=%d\n",
+            "clean_stale_logs=%d\n"
+            "disable_logd=%d\n",
             cfg->enabled,
             cfg->aggressive_mode,
             cfg->stub_binaries,
@@ -168,7 +172,8 @@ yz_status_t yz_config_save_atomic(const char *path, const yz_config_t *cfg) {
             cfg->disable_ramdumps,
             cfg->wakelock_opt,
             cfg->wakelock_threshold_ms,
-            cfg->clean_stale_logs);
+            cfg->clean_stale_logs,
+            cfg->disable_logd);
 
     if (fflush(fp) != 0) {
         fclose(fp);

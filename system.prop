@@ -1,5 +1,5 @@
 # Loaded once by the root manager. No property-service calls in post-fs-data.
-# Retain warnings, errors, and fatal messages while suppressing lower priorities.
-log.tag=W
-persist.log.tag=W
+# Request silent tag-based logging; per-tag overrides and vendor sinks may bypass it.
+log.tag=S
+persist.log.tag=S
 # Kernel, audit, crash, tracing, and vendor-specific properties are left untouched.

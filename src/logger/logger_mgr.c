@@ -8,6 +8,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+extern int __system_property_set(const char *key, const char *value) __attribute__((weak));
+
 bool yz_is_essential_runtime_binary(const char *name) {
     if (name == NULL || name[0] == '\0') return true;
     /* Only these optional command-line tools are eligible for an exit stub.
@@ -115,6 +117,23 @@ void yz_logger_stub_all_binaries(const yz_device_info_t *dev, const yz_config_t 
 static void try_node(const yz_device_info_t *dev, const char *path, const char *value,
                      yz_apply_stats_t *stats) {
     bool ok = yz_sysfs_write_str(dev->sys_root, path, value);
+    /* Count only values the kernel reports back, including denied/coerced writes. */
+    if (ok) {
+        char full[YZ_MAX_PATH], actual[64] = {0};
+        yz_resolve_path(dev->sys_root, path, full, sizeof(full));
+        FILE *fp = fopen(full, "r");
+        ok = fp != NULL && fgets(actual, sizeof(actual), fp) != NULL;
+        if (fp != NULL) fclose(fp);
+        actual[strcspn(actual, "\r\n")] = '\0';
+        if (strcmp(path, "/proc/sys/kernel/printk") == 0) {
+            int a, b, c, d, e, f, g, h;
+            ok = ok && sscanf(actual, "%d %d %d %d", &a, &b, &c, &d) == 4 &&
+                 sscanf(value, "%d %d %d %d", &e, &f, &g, &h) == 4 &&
+                 a == e && b == f && c == g && d == h;
+        } else {
+            ok = ok && strcmp(actual, value) == 0;
+        }
+    }
     if (stats != NULL) {
         if (ok) stats->sysfs_applied++;
         else stats->sysfs_skipped++;
@@ -136,8 +155,27 @@ void yz_logger_apply_early(const yz_device_info_t *dev, const yz_config_t *cfg, 
 }
 
 void yz_logger_apply_late(const yz_device_info_t *dev, const yz_config_t *cfg, yz_apply_stats_t *stats) {
-    /* Keep Android/vendor logging, crash, incident, and tracing services available. */
-    (void)dev;
-    (void)cfg;
-    (void)stats;
+    if (dev == NULL || cfg == NULL || !cfg->enabled) return;
+    const char *keys[] = { "log.tag", "persist.log.tag" };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        char actual[16];
+        bool ok = yz_prop_get(dev, keys[i], actual, sizeof(actual)) && strcmp(actual, "S") == 0;
+        if (!ok && dev->sys_root[0] == '\0' && __system_property_set != NULL &&
+            __system_property_set(keys[i], "S") == 0) {
+            ok = yz_prop_get(dev, keys[i], actual, sizeof(actual)) && strcmp(actual, "S") == 0;
+        }
+        if (stats != NULL) {
+            if (ok) stats->props_applied++;
+            else stats->props_skipped++;
+        }
+    }
+    /* Android init owns service lifecycle. Never kill arbitrary matching processes.
+     * ctl.stop is asynchronous; report the request separately from verified state. */
+    if (cfg->disable_logd && dev->sys_root[0] == '\0' && __system_property_set != NULL) {
+        char state[32];
+        if (yz_prop_get(dev, "init.svc.logd", state, sizeof(state)) &&
+            (strcmp(state, "running") == 0 || strcmp(state, "restarting") == 0) &&
+            __system_property_set("ctl.stop", "logd") == 0 && stats != NULL)
+            stats->logd_stop_requested++;
+    }
 }

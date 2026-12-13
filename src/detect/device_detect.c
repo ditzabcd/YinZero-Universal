@@ -196,11 +196,19 @@ void yz_detect_device(const char *sys_root, yz_device_info_t *info) {
     char hw[64] = {0};
     char soc_mfg[64] = {0};
     (void)yz_prop_get(info, "ro.board.platform", info->soc_platform, sizeof(info->soc_platform));
+    if (info->soc_platform[0] == '\0')
+        (void)yz_prop_get(info, "ro.mediatek.platform", info->soc_platform, sizeof(info->soc_platform));
     (void)yz_prop_get(info, "ro.hardware", hw, sizeof(hw));
     (void)yz_prop_get(info, "ro.soc.manufacturer", soc_mfg, sizeof(soc_mfg));
     (void)yz_prop_get(info, "ro.soc.model", info->soc_model, sizeof(info->soc_model));
     (void)yz_prop_get(info, "ro.product.manufacturer", info->manufacturer, sizeof(info->manufacturer));
     (void)yz_prop_get(info, "ro.product.brand", info->brand, sizeof(info->brand));
+    if (info->brand[0] == '\0')
+        (void)yz_prop_get(info, "ro.product.vendor.brand", info->brand, sizeof(info->brand));
+    (void)yz_prop_get(info, "ro.product.model", info->model, sizeof(info->model));
+    if (info->model[0] == '\0')
+        (void)yz_prop_get(info, "ro.product.vendor.model", info->model, sizeof(info->model));
+    (void)yz_prop_get(info, "ro.product.device", info->device, sizeof(info->device));
 
     info->soc_vendor = classify_soc(info->soc_platform, hw, soc_mfg, info->soc_model);
     if (info->soc_platform[0] == '\0' && hw[0] != '\0') {

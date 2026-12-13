@@ -13,10 +13,15 @@ STUB = ROOT / "build/host/yinzero-stub"
 SCRIPTS = ("post-fs-data.sh", "service.sh", "action.sh", "uninstall.sh")
 
 
-def run(args, code=0, **kwargs):
+def run(args, code=0, visible=False, **kwargs):
     result = subprocess.run([str(a) for a in args], capture_output=True, timeout=30, **kwargs)
     assert result.returncode == code, (args, result.returncode, result.stdout, result.stderr)
-    assert result.stdout == result.stderr == b"", (args, result.stdout, result.stderr)
+    interactive = len(args) > 1 and str(args[0]) == str(BIN) and args[1] in {"customize", "action", "status"}
+    if interactive or visible:
+        assert result.stdout, (args, "missing interactive report")
+        assert result.stderr == b"", (args, result.stderr)
+    else:
+        assert result.stdout == result.stderr == b"", (args, result.stdout, result.stderr)
     return result
 
 
@@ -27,9 +32,40 @@ def write(path, value, executable=False):
         path.chmod(0o755)
 
 
+def installer_report():
+    with tempfile.TemporaryDirectory(prefix="yinzero-installer-") as temp:
+        mod = Path(temp) / "module"
+        mod.mkdir()
+        harness = '''
+ui_print() { printf '%s\\n' "$*"; }
+abort() { ui_print "$*"; exit 1; }
+getprop() { echo arm64-v8a; }
+set_perm_recursive() { :; }
+set_perm() { :; }
+unzip() {
+  mkdir -p "$MODPATH/bin/arm64-v8a"
+  printf '#!/bin/sh\\necho "Brand: FixtureBrand"\\necho "Model: Fixture Phone"\\nexit %s\\n' "$NATIVE_RESULT" > "$MODPATH/bin/arm64-v8a/yinzerod"
+  chmod 755 "$MODPATH/bin/arm64-v8a/yinzerod"
+  touch "$MODPATH/bin/arm64-v8a/yinzero-stub"
+}
+. "$INSTALLER"
+'''
+        for native_result in (0, 3):
+            env = dict(os.environ, MODPATH=str(mod), API="35", ZIPFILE="fixture.zip",
+                       NATIVE_RESULT=str(native_result), INSTALLER=str(ROOT / "customize.sh"))
+            result = subprocess.run(["sh", "-c", harness], env=env, capture_output=True)
+            assert result.returncode == (0 if native_result == 0 else 1), result
+            assert b"Brand: FixtureBrand" in result.stdout and b"Model: Fixture Phone" in result.stdout
+            if native_result:
+                assert b"preflight failed (exit 3)" in result.stdout
+
+
 def lifecycle():
-    for args, code in (([], 2), (["version"], 0), (["invalid"], 2), (["action", "--bad"], 2)):
+    installer_report()
+    for args, code in (([], 2), (["version"], 0), (["invalid"], 2)):
         run([BIN, *args], code)
+    invalid = subprocess.run([str(BIN), "action", "--bad"], capture_output=True)
+    assert invalid.returncode == 2
     for arg in ("--version", "--help", "-v", "-h", "anything"):
         run([STUB, arg])
     with tempfile.TemporaryDirectory(prefix="yinzero-") as temp:
@@ -57,11 +93,15 @@ def lifecycle():
         run([BIN, "customize", *args], 3)
         write(meta / "module.prop", "id=meta-test\nmetamodule=true\n")
         (root / "data/adb/ksu").mkdir()
+        write(root / "system/build.prop", "ro.product.brand=TestBrand\nro.product.model=Test Phone\n"
+              "ro.product.device=test-device\nro.soc.model=MT6789\nlog.tag=S\npersist.log.tag=S\n")
         write(root / "system/bin/atrace", "original", True)
         write(root / "system/bin/logd", "original daemon", True)
         write(mod / "bin/yinzero-stub", "invalid ELF", True)
         write(root / "vendor/bin/simpleperf", "original simpleperf", True)
-        run([BIN, "customize", *args])
+        report = run([BIN, "customize", *args]).stdout.decode()
+        assert "Brand: TestBrand" in report and "Model: Test Phone" in report
+        assert "MediaTek / MT6789" in report and "Auto-selected ABI:" in report
         assert (mod / "skip_mount").exists()
         shutil.copy2(STUB, mod / "bin/yinzero-stub")
         run([BIN, "customize", *args])
@@ -88,6 +128,7 @@ def lifecycle():
         assert "disable_ramdumps=0\n" in defaults
         assert "wakelock_opt=0\n" in defaults
         assert "clean_stale_logs=0\n" in defaults
+        assert "disable_logd=1\n" in defaults
         before = config.stat().st_mtime_ns
         write(data / "yinzero.log", "legacy")
         write(data / "yinzero.log.old", "legacy")
@@ -130,10 +171,13 @@ def lifecycle():
         assert (root / "sys/module/ramoops/parameters/dump_oops").read_text() == "1\n"
         assert (root / "sys/kernel/tracing/tracing_on").read_text() == "1\n"
         assert (wakeup / "device/power/wakeup").read_text() == "enabled\n"
-        run([BIN, "action", *args])
+        report = run([BIN, "action", *args]).stdout.decode()
+        assert "Kernel controls verified: 1" in report
+        assert "Silent tag properties verified: 2" in report
+        assert "Action complete" in report
         assert not marker.exists()  # The explicit wake-lock option still has no side effects.
         assert (wakeup / "device/power/wakeup").read_text() == "enabled\n"
-        # No diagnostic service stop is attempted even when init reports it running.
+        # An isolated --sysroot must never contact a real property/service manager.
         write(root / "system/build.prop", "init.svc.logd=running\n")
         assert not (data / ".boot_guard").exists()  # Late-start service disarms after a normal pass.
         run([BIN, "service", *args])
@@ -143,20 +187,26 @@ def lifecycle():
         run([BIN, "post-fs-data", *args])
         assert (mod / "disable").exists()
         write(root / "proc/sys/kernel/printk", "7 4 1 7\n")
-        run([BIN, "action", *args])
+        report = run([BIN, "action", *args]).stdout.decode()
+        assert "Module disabled; no changes applied" in report
         assert (root / "proc/sys/kernel/printk").read_text() == "7 4 1 7\n"
         (mod / "disable").unlink()
-        # Shell hooks all use the module-local binary, propagate its status, emit nothing.
+        # Boot hooks stay quiet; Action exposes the native report and exit status.
         for script in SCRIPTS:
             shutil.copy2(ROOT / script, mod / script)
         write(mod / "bin/yinzerod", "#!/bin/sh\necho noise\necho error >&2\nexit 7\n", True)
         for script in SCRIPTS:
-            run(["sh", mod / script], 7)
+            if script == "action.sh":
+                result = subprocess.run(["sh", str(mod / script)], capture_output=True)
+                assert result.returncode == 7 and result.stdout == b"noise\n"
+                assert result.stderr == b"error\n"
+            else:
+                run(["sh", mod / script], 7)
         run([BIN, "uninstall", *args])
         assert not data.exists()
         assert (root / "system/bin/logd").read_text() == "original daemon"
         assert simpleperf.exists()  # Manager owns overlay removal.
-    print("PASS: quiet CLI/stub/hooks, mount preflight, real ELF, boot guard, fallbacks, removal")
+    print("PASS: interactive reports, quiet boot hooks, mount preflight, ELF, boot guard, removal")
 
 
 def elf_contract(directory):
@@ -170,7 +220,9 @@ def elf_contract(directory):
             symbols = subprocess.check_output(["readelf", "--dyn-syms", "-W", path], text=True)
             for line in symbols.splitlines():
                 symbol = line.split()[-1].split("@")[0] if line.split() else ""
-                assert symbol not in {"printf", "puts", "vprintf", "perror", "syslog", "vsyslog",
+                # Stdio is allowed for explicit installer/Action reports. Runtime
+                # silence is checked above; Android logging stays unlinked.
+                assert symbol not in {"vprintf", "perror", "syslog", "vsyslog",
                                       "vsnprintf", "strftime", "localtime_r", "__android_log_print",
                                       "__android_log_write", "__android_log_assert"}, (path, line)
             dynamic = subprocess.check_output(["readelf", "-d", path], text=True)

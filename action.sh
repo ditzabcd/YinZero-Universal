@@ -1,6 +1,7 @@
 #!/system/bin/sh
-exec >/dev/null 2>&1
 MODDIR=${0%/*}
-if [ -e "$MODDIR/disable" ] || [ -e "$MODDIR/remove" ]; then exit 0; fi
-[ -x "$MODDIR/bin/yinzerod" ] || exit 1
+if [ ! -x "$MODDIR/bin/yinzerod" ]; then
+  echo "YinZero: native binary missing or not executable. Reinstall the module."
+  exit 1
+fi
 exec "$MODDIR/bin/yinzerod" action --moddir "$MODDIR"

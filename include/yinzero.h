@@ -76,6 +76,8 @@ typedef struct {
     char soc_model[64];
     char manufacturer[64];
     char brand[64];
+    char model[96];
+    char device[64];
     yz_root_mgr_t root_mgr;
     bool has_metamodule_env;
     yz_mount_mode_t mount_mode;
@@ -96,6 +98,7 @@ typedef struct {
     int wakelock_opt;
     int wakelock_threshold_ms;
     int clean_stale_logs;
+    int disable_logd;
 } yz_config_t;
 
 typedef struct {
@@ -110,6 +113,7 @@ typedef struct {
     size_t wakeup_disabled;
     size_t apps_wakelock_tuned;
     size_t paths_cleaned;
+    size_t logd_stop_requested;
 } yz_apply_stats_t;
 
 /* Path helper */

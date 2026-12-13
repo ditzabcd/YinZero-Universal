@@ -1,8 +1,10 @@
 # YinZero Universal
 
 YinZero is a small, native-C Android root **module** that reduces selected
-verbose Android/kernel logging without disabling crash reporting, tracing,
-security audit events, thermal/power behavior, or wake locks. Module installation
+Android/kernel logging. By default it requests silent Android tags and stops
+`logd` through Android init; this reduces Android diagnostic and crash-log
+collection. Existing crash files, tracing, security audit controls, thermal/power
+behavior, and wake locks are left untouched. Module installation
 and system-file mounting are deliberately separate: KernelSU/APatch use their
 already-selected metamodule, and Magisk uses its built-in module mount. YinZero
 does **not** implement a mount daemon or replace the root manager.
@@ -27,7 +29,8 @@ does **not** implement a mount daemon or replace the root manager.
 - `/data/adb/yinzero/yinzero.conf` holds compatibility and optional settings. It is created
   only after module, root-manager, and mount preflight succeeds; writes use
   private permissions and same-directory atomic replacement. Missing or
-  unsupported facilities are skipped without logging or blocking boot.
+  unsupported facilities are skipped without blocking boot. Installer and Action
+  reports show detected brand, model, chipset, ABI, root manager and controls.
 
 ## Logging controls
 
@@ -35,19 +38,21 @@ does **not** implement a mount daemon or replace the root manager.
   interfaces have silent compatibility macros in `include/zero_log.h`; log
   arguments are not evaluated. Fatal Android assertions retain abort behavior
   without formatting their message. The binaries do not link `liblog`.
-- The old rotating YinZero log is removed. On a normal run the native program
-  and its shell hooks redirect standard input, output, and error to `/dev/null`.
-  The installer also suppresses YinZero-owned UI output; failure is indicated
-  by the root manager's installer result. Existing legacy YinZero log files
+- The old rotating YinZero log is removed. Boot hooks redirect standard input,
+  output, and error to `/dev/null`. Installer and Action explicitly print a report.
+  Existing legacy YinZero log files
   are removed on the next successful native invocation.
 - Kernel console verbosity is lowered no further than warning priority; userspace
   writes into the kernel message buffer may be disabled where the standard
   interface permits it. Binder diagnostics and vendor-specific controls remain
   untouched; missing nodes and denied writes are ignored.
-- `system.prop` requests warning-and-higher priority for Android tag-based logging.
+- `system.prop` requests silent (`S`) priority for Android tag-based logging.
   Android/vendor builds may ignore, restrict, or reset this property. Kernel,
-  audit, crash, incident, and tracing properties and services are left alone;
-  `service.sh` does not stop services.
+  audit, crash, incident, and tracing controls are left alone. The late-start and
+  Action passes reapply and read back tag properties, then request `ctl.stop=logd`
+  when `disable_logd=1` (default). Action reports the accepted request separately
+  from the current service state because init processes it asynchronously.
+  Per-tag overrides and direct/vendor logging can bypass global tag settings.
 - The optional ELF overlay is limited to existing regular `simpleperf`
   executables. Android tracing (`atrace`), `bugreport`, `dmesg`, crash tools, log
   daemons, and multicall symlinks are never stubbed. No vendor-specific logging,
@@ -63,11 +68,19 @@ module's control. YinZero does not inject into other processes, patch arbitrary
 vendor libraries, hook undocumented logger symbols, or claim to disable every
 vendor debug flag. Device-, kernel-, property-, and SELinux-specific behavior
 must be validated on the target device. Some Android/vendor logging services
-are essential; YinZero never stops services and does not stub core daemons.
+are essential; stopping `logd` can affect diagnostics or ROM functionality.
+Set `disable_logd=0` to keep it running, then reboot. No daemon executable is stubbed.
+This setting lives in `/data/adb/yinzero/yinzero.conf`. Older configurations
+without this key use the new default (`1`); add `disable_logd=0` to opt out.
+Stopping a service is a single request, with no restart-blocking loop. A later
+ROM service trigger may start `logd` again. Disabling the module and rebooting
+allows Android to start its services normally; existing `persist.log.tag=S`
+can survive removal and can be reset manually with `setprop persist.log.tag W`.
 
-Crash diagnostics are protected: the module never clears tombstones, DropBox,
+Existing crash data is preserved: the module never clears tombstones, DropBox,
 ramdumps, or kernel trace data, never disables ramdump controls or tracing, and
-does not stop Android crash/incident services. Legacy `preserve_crash_logs`,
+does not directly stop Android crash/incident services. Stopping `logd` can still
+reduce the logs available to them. Legacy `preserve_crash_logs`,
 `disable_ramdumps`, `disable_ftrace`, `clean_stale_logs`, and `wakelock_opt`
 configuration keys are accepted for compatibility but cannot override these
 safety choices. Wakeup-source controls and package AppOps are never changed.
@@ -108,9 +121,11 @@ manager; YinZero does not attempt to restore unrelated system controls.
    preflight, and fails closed if mounting is unavailable. Restore any existing
    module backups before enabling invasive settings.
 3. Reboot. The one-shot early hook applies available safe logging controls; the
-   one-shot late-start hook preserves system services and diagnostic data. Use
-   the root manager's Action button only for an intentional manual pass. No status,
-   progress, debug, or diagnostic text is printed by the module.
+   one-shot late-start hook reapplies silent tag properties and requests stopping
+   `logd` unless disabled in the configuration. Use
+   the root manager's Action button only for an intentional manual pass. No
+   background debug logging is produced. Installer and Action show concise reports,
+   including skipped/unverified controls; unknown device fields are labeled unknown.
 4. To remove, disable/remove YinZero in the manager and reboot so its overlay
    and boot scripts are removed. The uninstall hook cleans only YinZero's
    private configuration directory. Keep the KernelSU/APatch metamodule: it is

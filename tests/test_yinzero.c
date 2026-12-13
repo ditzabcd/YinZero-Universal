@@ -7,6 +7,49 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+/* In-process property service double: never contact the host/Android services. */
+int __system_property_get(const char *key, char *value);
+int __system_property_set(const char *key, const char *value);
+static int stop_requests;
+static bool deny_stop;
+static const char *logd_state = "running";
+int __system_property_get(const char *key, char *value) {
+    const char *result = strcmp(key, "init.svc.logd") == 0 ? logd_state : "S";
+    strcpy(value, result);
+    return (int)strlen(result);
+}
+int __system_property_set(const char *key, const char *value) {
+    assert(strcmp(key, "ctl.stop") == 0 && strcmp(value, "logd") == 0);
+    if (deny_stop) return -1;
+    stop_requests++;
+    return 0;
+}
+
+static void test_logd_control(void) {
+    yz_device_info_t dev = {0};
+    yz_config_t cfg;
+    yz_config_set_defaults(&cfg);
+    yz_apply_stats_t stats = {0};
+    yz_logger_apply_late(&dev, &cfg, &stats);
+    assert(stop_requests == 1 && stats.logd_stop_requested == 1);
+    deny_stop = true;
+    yz_logger_apply_late(&dev, &cfg, &stats);
+    assert(stop_requests == 1 && stats.logd_stop_requested == 1);
+    deny_stop = false;
+    logd_state = "stopped";
+    yz_logger_apply_late(&dev, &cfg, &stats);
+    assert(stop_requests == 1);
+    logd_state = "running";
+    cfg.disable_logd = 0;
+    yz_logger_apply_late(&dev, &cfg, &stats);
+    assert(stop_requests == 1);
+    cfg.disable_logd = 1;
+    strcpy(dev.sys_root, "/isolated-fixture");
+    yz_logger_apply_late(&dev, &cfg, &stats);
+    assert(stop_requests == 1);
+    printf("[PASS] test_logd_control\n");
+}
+
 static void mkdir_p(const char *path) {
     char tmp[YZ_MAX_PATH + 128];
     (void)snprintf(tmp, sizeof(tmp), "%s", path);
@@ -98,7 +141,8 @@ static void test_capability_based_device_detection(void) {
     (void)snprintf(path, sizeof(path), "%s/system/build.prop", root);
     write_text(path, "ro.build.version.sdk=35\nro.build.version.release=15\n"
                      "ro.board.platform=unknown-board\nro.soc.model=SM8550\n"
-                     "ro.product.manufacturer=Example\n");
+                     "ro.product.manufacturer=Example\nro.product.brand=ExampleBrand\n"
+                     "ro.product.model=Example Phone\nro.product.device=example\n");
     (void)snprintf(path, sizeof(path), "%s/proc/sys/kernel/printk", root);
     write_text(path, "7 4 1 7\n");
     (void)snprintf(path, sizeof(path), "%s/sys/kernel/tracing/tracing_on", root);
@@ -113,10 +157,22 @@ static void test_capability_based_device_detection(void) {
     assert(dev.soc_vendor == YZ_SOC_QUALCOMM);
     assert(strcmp(dev.soc_model, "SM8550") == 0);
     assert(strcmp(dev.manufacturer, "Example") == 0);
+    assert(strcmp(dev.brand, "ExampleBrand") == 0);
+    assert(strcmp(dev.model, "Example Phone") == 0);
+    assert(strcmp(dev.device, "example") == 0);
     assert(dev.arch[0] != '\0' && dev.kernel_release[0] != '\0');
     assert((dev.capabilities & YZ_CAP_SYSCTL_PRINTK) != 0);
     assert((dev.capabilities & YZ_CAP_FTRACE) != 0);
     assert((dev.capabilities & YZ_CAP_WAKEUP_SYSFS) != 0);
+
+    (void)snprintf(path, sizeof(path), "%s/system/build.prop", root);
+    write_text(path, "ro.mediatek.platform=MT6789\nro.product.vendor.brand=VendorBrand\n"
+                     "ro.product.vendor.model=Vendor Phone\n");
+    yz_detect_device(root, &dev);
+    assert(dev.soc_vendor == YZ_SOC_MEDIATEK);
+    assert(strcmp(dev.soc_platform, "MT6789") == 0);
+    assert(strcmp(dev.brand, "VendorBrand") == 0);
+    assert(strcmp(dev.model, "Vendor Phone") == 0);
 
     char rm_cmd[YZ_MAX_PATH + 32];
     (void)snprintf(rm_cmd, sizeof(rm_cmd), "rm -rf %s", root);
@@ -298,6 +354,7 @@ static void test_aggressive_elf_stubbing_and_lifecycle(void) {
 }
 
 int main(void) {
+    test_logd_control();
     test_config_validation_and_recovery();
     test_capability_based_device_detection();
     test_metamodule_backends_and_empty_abort();
