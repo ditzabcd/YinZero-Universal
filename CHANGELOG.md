@@ -1,5 +1,9 @@
 # Changelog
 
+## v8.1.1 - 2026-12-13
+
+- fix: show device detection and apply silent logging controls
+
 ## v8.1.0 - 2026-12-12
 
 - fix(ci): automate releases and separate notifications
